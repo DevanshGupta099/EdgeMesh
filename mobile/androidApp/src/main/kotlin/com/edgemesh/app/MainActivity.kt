@@ -7,9 +7,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.edgemesh.app.core.platform.initEdgeMeshAndroid
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        initEdgeMeshAndroid(applicationContext)
         val obsidianScrim = 0xFF090B0F.toInt()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(obsidianScrim),

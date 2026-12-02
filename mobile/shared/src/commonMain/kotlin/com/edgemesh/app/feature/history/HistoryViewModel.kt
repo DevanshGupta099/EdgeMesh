@@ -2,7 +2,9 @@ package com.edgemesh.app.feature.history
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.edgemesh.app.core.platform.SyncScheduler
 import com.edgemesh.app.data.local.InspectionRepository
+import com.edgemesh.app.data.local.sync.OutboxSyncEngine
 import com.edgemesh.app.domain.model.InspectionRecord
 import com.edgemesh.app.domain.model.RoutingDecision
 import com.edgemesh.app.domain.model.SyncStatus
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class HistoryFilter(val label: String) {
@@ -32,27 +35,35 @@ data class HistoryUiState(
     val selectedFilter: HistoryFilter = HistoryFilter.ALL,
     val records: List<InspectionRecord> = emptyList(),
     val selectedRecord: InspectionRecord? = null,
+    val pendingOutboxCount: Int = 0,
+    val isSyncing: Boolean = false,
 )
 
 class HistoryViewModel(
     repository: InspectionRepository,
+    private val outboxSyncEngine: OutboxSyncEngine? = null,
+    private val syncScheduler: SyncScheduler? = null,
 ) : ViewModel() {
 
     private val selectedFilter = MutableStateFlow(HistoryFilter.ALL)
     private val selectedRecord = MutableStateFlow<InspectionRecord?>(null)
+    private val isSyncing = MutableStateFlow(false)
 
     val uiState: StateFlow<HistoryUiState> = combine(
         repository.observeInspections(),
+        repository.observePendingOutboxCount(),
         selectedFilter,
         selectedRecord,
-    ) { allRecords, filter, detailRecord ->
+        isSyncing,
+    ) { allRecords, outboxCount, filter, detailRecord, syncing ->
         val total = allRecords.size
         val localCount = allRecords.count { it.routingDecision == RoutingDecision.LOCAL_RESOLVED }
         val cloudCallsSaved = allRecords.count { it.routingDecision != RoutingDecision.CLOUD_ESCALATED }
         val pendingCount = allRecords.count {
             it.syncStatus == SyncStatus.PENDING_LOCAL ||
                 it.syncStatus == SyncStatus.PENDING_ESCALATION ||
-                it.syncStatus == SyncStatus.UPLOADING_CROP
+                it.syncStatus == SyncStatus.UPLOADING_CROP ||
+                it.syncStatus == SyncStatus.FAILED
         }
         val localPercent = if (total == 0) 0 else ((localCount * 100f) / total).roundToInt()
 
@@ -63,20 +74,28 @@ class HistoryViewModel(
             HistoryFilter.PENDING -> allRecords.filter {
                 it.syncStatus == SyncStatus.PENDING_LOCAL ||
                     it.syncStatus == SyncStatus.PENDING_ESCALATION ||
-                    it.syncStatus == SyncStatus.UPLOADING_CROP
+                    it.syncStatus == SyncStatus.UPLOADING_CROP ||
+                    it.syncStatus == SyncStatus.FAILED
             }
+        }
+
+        val refreshedDetail = detailRecord?.let { currentDetail ->
+            allRecords.firstOrNull { it.clientIdempotencyKey == currentDetail.clientIdempotencyKey }
+                ?: currentDetail
         }
 
         HistoryUiState(
             summary = EdgeEfficiencySummary(
                 totalScans = total,
                 localPercent = localPercent,
-                pendingCount = pendingCount,
+                pendingCount = maxOf(pendingCount, outboxCount),
                 cloudCallsSaved = cloudCallsSaved,
             ),
             selectedFilter = filter,
             records = filtered,
-            selectedRecord = detailRecord,
+            selectedRecord = refreshedDetail,
+            pendingOutboxCount = outboxCount,
+            isSyncing = syncing,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -94,5 +113,21 @@ class HistoryViewModel(
 
     fun closeDetail() {
         selectedRecord.value = null
+    }
+
+    fun syncNow() {
+        if (isSyncing.value) return
+        viewModelScope.launch {
+            isSyncing.value = true
+            try {
+                if (outboxSyncEngine != null) {
+                    outboxSyncEngine.syncPending(ignoreRetryBackoff = true)
+                } else {
+                    syncScheduler?.enqueueImmediateSync()
+                }
+            } finally {
+                isSyncing.value = false
+            }
+        }
     }
 }

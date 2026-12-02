@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 class InMemoryInspectionRepository : InspectionRepository {
@@ -142,7 +143,41 @@ class InMemoryInspectionRepository : InspectionRepository {
     override fun observeInspections(): Flow<List<InspectionRecord>> = _inspections.asStateFlow()
 
     override suspend fun saveInspection(record: InspectionRecord) {
-        _inspections.update { current -> listOf(record) + current }
+        _inspections.update { current ->
+            if (current.any { it.clientIdempotencyKey == record.clientIdempotencyKey }) {
+                current
+            } else {
+                listOf(record) + current
+            }
+        }
+    }
+
+    override suspend fun getNextSequenceNumber(): Long =
+        (_inspections.value.maxOfOrNull { it.deviceSequenceNum } ?: 0L) + 1L
+
+    override fun observePendingOutboxCount(): Flow<Int> =
+        _inspections.map { list ->
+            list.count { it.syncStatus != SyncStatus.SYNCED }
+        }
+
+    override suspend fun markSynced(
+        idempotencyKey: String,
+        cloudRootCause: String?,
+        cloudSeverityScore: Float?,
+    ) {
+        _inspections.update { current ->
+            current.map { record ->
+                if (record.clientIdempotencyKey == idempotencyKey) {
+                    record.copy(
+                        syncStatus = SyncStatus.SYNCED,
+                        cloudRootCause = cloudRootCause,
+                        cloudSeverityScore = cloudSeverityScore,
+                    )
+                } else {
+                    record
+                }
+            }
+        }
     }
 
     override fun observeActiveModel(): Flow<ModelManifest> =

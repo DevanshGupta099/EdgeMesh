@@ -60,16 +60,47 @@ fun HistoryScreen(
             .padding(horizontal = 16.dp),
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Inspection Ledger",
-            style = MaterialTheme.typography.headlineSmall,
-            color = EdgeMeshColors.TextPrimary,
-        )
-        Text(
-            text = "Offline-first audit log & cloud escalation feed",
-            style = MaterialTheme.typography.bodySmall,
-            color = EdgeMeshColors.TextSecondary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Inspection Ledger",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = EdgeMeshColors.TextPrimary,
+                )
+                Text(
+                    text = "Offline-first audit log & cloud escalation feed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EdgeMeshColors.TextSecondary,
+                )
+            }
+
+            val pendingTotal = maxOf(state.summary.pendingCount, state.pendingOutboxCount)
+            if (pendingTotal > 0 || state.isSyncing) {
+                val pillColor = if (state.isSyncing) {
+                    EdgeMeshColors.CoolCyan
+                } else {
+                    EdgeMeshColors.PrecisionAmber
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(pillColor.copy(alpha = 0.16f))
+                        .border(1.dp, pillColor.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                        .clickable(enabled = !state.isSyncing) { viewModel.syncNow() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = if (state.isSyncing) "SYNCING..." else "SYNC NOW ($pendingTotal)",
+                        style = EdgeMeshMonoStyles.HudReadout,
+                        color = pillColor,
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(12.dp))
 
         EdgeEfficiencySummaryCard(summary = state.summary)

@@ -1,0 +1,312 @@
+package com.edgemesh.app.data.local.sync
+
+import com.edgemesh.app.core.platform.AndroidLocalFileStorage
+import com.edgemesh.app.core.platform.ClockProvider
+import com.edgemesh.app.data.local.RoomInspectionRepository
+import com.edgemesh.app.data.local.db.InspectionDao
+import com.edgemesh.app.data.local.db.InspectionEntity
+import com.edgemesh.app.data.local.db.ModelManifestEntity
+import com.edgemesh.app.data.local.db.SyncOutboxEntity
+import com.edgemesh.app.domain.model.DetectionBox
+import com.edgemesh.app.domain.model.DomainPack
+import com.edgemesh.app.domain.model.InspectionRecord
+import com.edgemesh.app.domain.model.NormalizedRect
+import com.edgemesh.app.domain.model.RoutingDecision
+import com.edgemesh.app.domain.model.SyncStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class OutboxSyncEngineTest {
+
+    private lateinit var tempDir: File
+    private lateinit var storage: AndroidLocalFileStorage
+    private lateinit var dao: InMemoryTestInspectionDao
+    private lateinit var repository: RoomInspectionRepository
+
+    private val fixedClock = object : ClockProvider {
+        override fun nowEpochMillis(): Long = 1_796_200_000_000L
+    }
+
+    @BeforeTest
+    fun setUp() {
+        tempDir = Files.createTempDirectory("edgemesh-outbox-test").toFile()
+        storage = AndroidLocalFileStorage(baseDir = tempDir)
+        dao = InMemoryTestInspectionDao()
+        repository = RoomInspectionRepository(dao = dao)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun syncPendingDrainsOutboxMarksSyncedAndPopulatesCloudRootCause() = runBlocking {
+        val cropPath = storage.saveCropBytes("escalated.jpg", "roi-bytes".encodeToByteArray())
+        val escalatedKey = "019ab500-0001-7000-8000-000000000001"
+        val localKey = "019ab500-0002-7000-8000-000000000002"
+
+        val escalatedRecord = InspectionRecord(
+            id = "insp-001",
+            clientIdempotencyKey = escalatedKey,
+            orgId = "org-edgemesh-ind",
+            deviceId = "edge-test-01",
+            modelVersion = "v1.0.0",
+            domainPack = DomainPack.LOGISTICS,
+            routingDecision = RoutingDecision.CLOUD_ESCALATED,
+            topConfidence = 0.56f,
+            detections = listOf(
+                DetectionBox(0.15f, 0.20f, 0.55f, 0.60f, 1, "parcel_crush", 0.56f),
+            ),
+            cropRegion = NormalizedRect(0.11f, 0.16f, 0.59f, 0.64f),
+            cropLocalPath = cropPath,
+            capturedAtEpochMs = 1_796_199_990_000L,
+            deviceSequenceNum = 1L,
+            syncStatus = SyncStatus.PENDING_ESCALATION,
+        )
+        val localOfflineRecord = InspectionRecord(
+            id = "insp-002",
+            clientIdempotencyKey = localKey,
+            orgId = "org-edgemesh-ind",
+            deviceId = "edge-test-01",
+            modelVersion = "v1.0.0",
+            domainPack = DomainPack.SAFETY,
+            routingDecision = RoutingDecision.LOCAL_RESOLVED,
+            topConfidence = 0.91f,
+            detections = listOf(
+                DetectionBox(0.20f, 0.25f, 0.70f, 0.75f, 0, "helmet_missing", 0.91f),
+            ),
+            cropRegion = null,
+            cropLocalPath = null,
+            capturedAtEpochMs = 1_796_199_995_000L,
+            deviceSequenceNum = 2L,
+            syncStatus = SyncStatus.PENDING_LOCAL,
+        )
+
+        repository.saveInspection(escalatedRecord)
+        // Duplicate idempotency key with different primary ID must be ignored.
+        repository.saveInspection(escalatedRecord.copy(id = "insp-duplicate"))
+        repository.saveInspection(localOfflineRecord)
+
+        assertEquals(2, repository.observePendingOutboxCount().first())
+        assertEquals(3L, repository.getNextSequenceNumber())
+
+        val engine = OutboxSyncEngine(
+            dao = dao,
+            fileStorage = storage,
+            transport = LoopbackSyncTransport(simulatedNetworkLatencyMs = 0L),
+            clock = fixedClock,
+        )
+        val summary = engine.syncPending()
+
+        assertEquals(2, summary.attempted)
+        assertEquals(2, summary.synced)
+        assertEquals(0, summary.failed)
+        assertEquals(0, repository.observePendingOutboxCount().first())
+
+        val persisted = repository.observeInspections().first()
+        assertEquals(2, persisted.size)
+
+        val syncedEscalated = persisted.first { it.clientIdempotencyKey == escalatedKey }
+        assertEquals(SyncStatus.SYNCED, syncedEscalated.syncStatus)
+        assertNotNull(syncedEscalated.cloudRootCause)
+        assertNotNull(syncedEscalated.cloudSeverityScore)
+        assertTrue(syncedEscalated.cloudRootCause.isNotBlank())
+
+        val syncedLocal = persisted.first { it.clientIdempotencyKey == localKey }
+        assertEquals(SyncStatus.SYNCED, syncedLocal.syncStatus)
+        assertNull(syncedLocal.cloudRootCause)
+        assertNull(syncedLocal.cloudSeverityScore)
+    }
+
+    @Test
+    fun syncPendingRecordsRetryBackoffWhenTransportFails() = runBlocking {
+        val key = "019ab500-0003-7000-8000-000000000003"
+        repository.saveInspection(
+            InspectionRecord(
+                id = "insp-003",
+                clientIdempotencyKey = key,
+                orgId = "org-edgemesh-ind",
+                deviceId = "edge-test-01",
+                modelVersion = "v1.0.0",
+                domainPack = DomainPack.FACILITY,
+                routingDecision = RoutingDecision.CLOUD_ESCALATED,
+                topConfidence = 0.52f,
+                detections = listOf(
+                    DetectionBox(0.2f, 0.2f, 0.6f, 0.6f, 1, "pipe_corrosion", 0.52f),
+                ),
+                cropRegion = NormalizedRect(0.16f, 0.16f, 0.64f, 0.64f),
+                cropLocalPath = null,
+                capturedAtEpochMs = 1_796_199_999_000L,
+                deviceSequenceNum = 1L,
+                syncStatus = SyncStatus.PENDING_ESCALATION,
+            ),
+        )
+
+        val failingTransport = object : SyncTransport {
+            override suspend fun syncInspection(
+                record: InspectionRecord,
+                outboxItem: SyncOutboxEntity,
+            ): SyncTransportResult {
+                error("Simulated network timeout")
+            }
+        }
+
+        val engine = OutboxSyncEngine(
+            dao = dao,
+            fileStorage = storage,
+            transport = failingTransport,
+            clock = fixedClock,
+        )
+        val summary = engine.syncPending()
+
+        assertEquals(1, summary.attempted)
+        assertEquals(0, summary.synced)
+        assertEquals(1, summary.failed)
+        assertEquals(1, repository.observePendingOutboxCount().first())
+
+        val updatedRecord = repository.observeInspections().first().single()
+        assertEquals(SyncStatus.FAILED, updatedRecord.syncStatus)
+        val outboxItem = dao.getAllOutboxItems().single()
+        assertEquals(1, outboxItem.retryCount)
+        assertTrue(outboxItem.nextRetryAtEpochMs > fixedClock.nowEpochMillis())
+        assertEquals("Simulated network timeout", outboxItem.lastError)
+    }
+}
+
+private class InMemoryTestInspectionDao : InspectionDao {
+    private val inspections = MutableStateFlow<List<InspectionEntity>>(emptyList())
+    private val outbox = MutableStateFlow<List<SyncOutboxEntity>>(emptyList())
+    private val models = MutableStateFlow<List<ModelManifestEntity>>(emptyList())
+
+    override fun observeInspections(): Flow<List<InspectionEntity>> =
+        inspections.map { list ->
+            list.sortedWith(
+                compareByDescending<InspectionEntity> { it.capturedAtEpochMs }
+                    .thenByDescending { it.deviceSequenceNum },
+            )
+        }
+
+    override suspend fun getInspectionByIdempotencyKey(idempotencyKey: String): InspectionEntity? =
+        inspections.value.firstOrNull { it.clientIdempotencyKey == idempotencyKey }
+
+    override suspend fun getMaxDeviceSequenceNum(): Long =
+        inspections.value.maxOfOrNull { it.deviceSequenceNum } ?: 0L
+
+    override suspend fun insertIgnore(entity: InspectionEntity): Long {
+        val current = inspections.value
+        if (current.any { it.id == entity.id || it.clientIdempotencyKey == entity.clientIdempotencyKey }) {
+            return -1L
+        }
+        inspections.value = current + entity
+        return (current.size + 1).toLong()
+    }
+
+    override suspend fun updateSyncResult(
+        idempotencyKey: String,
+        syncStatus: String,
+        cloudRootCause: String?,
+        cloudSeverityScore: Float?,
+    ) {
+        inspections.value = inspections.value.map { entity ->
+            if (entity.clientIdempotencyKey == idempotencyKey) {
+                entity.copy(
+                    syncStatus = syncStatus,
+                    cloudRootCause = cloudRootCause,
+                    cloudSeverityScore = cloudSeverityScore,
+                )
+            } else {
+                entity
+            }
+        }
+    }
+
+    override suspend fun updateSyncStatus(idempotencyKey: String, syncStatus: String) {
+        inspections.value = inspections.value.map { entity ->
+            if (entity.clientIdempotencyKey == idempotencyKey) {
+                entity.copy(syncStatus = syncStatus)
+            } else {
+                entity
+            }
+        }
+    }
+
+    override suspend fun insertOutboxIgnore(item: SyncOutboxEntity): Long {
+        val current = outbox.value
+        if (current.any { it.idempotencyKey == item.idempotencyKey }) {
+            return -1L
+        }
+        outbox.value = current + item
+        return (current.size + 1).toLong()
+    }
+
+    override suspend fun getPendingOutboxItems(nowEpochMs: Long): List<SyncOutboxEntity> =
+        outbox.value
+            .filter { it.nextRetryAtEpochMs <= nowEpochMs }
+            .sortedBy { it.createdAtEpochMs }
+
+    override suspend fun getAllOutboxItems(): List<SyncOutboxEntity> =
+        outbox.value.sortedBy { it.createdAtEpochMs }
+
+    override fun observePendingOutboxCount(): Flow<Int> = outbox.map { it.size }
+
+    override suspend fun deleteOutboxItem(idempotencyKey: String) {
+        outbox.value = outbox.value.filterNot { it.idempotencyKey == idempotencyKey }
+    }
+
+    override suspend fun recordOutboxFailure(
+        idempotencyKey: String,
+        retryCount: Int,
+        nextRetryAtEpochMs: Long,
+        lastError: String,
+    ) {
+        outbox.value = outbox.value.map { item ->
+            if (item.idempotencyKey == idempotencyKey) {
+                item.copy(
+                    retryCount = retryCount,
+                    nextRetryAtEpochMs = nextRetryAtEpochMs,
+                    lastError = lastError,
+                )
+            } else {
+                item
+            }
+        }
+    }
+
+    override fun observeAllModels(): Flow<List<ModelManifestEntity>> =
+        models.map { list -> list.sortedBy { it.id } }
+
+    override fun observeActiveModel(): Flow<ModelManifestEntity?> =
+        models.map { list -> list.firstOrNull { it.isActive } }
+
+    override suspend fun countModels(): Int = models.value.size
+
+    override suspend fun insertModelsIgnore(models: List<ModelManifestEntity>) {
+        val existingIds = this.models.value.map { it.id }.toSet()
+        this.models.value = this.models.value + models.filterNot { it.id in existingIds }
+    }
+
+    override suspend fun setActivePack(packName: String) {
+        models.value = models.value.map { it.copy(isActive = it.domainPack == packName) }
+    }
+
+    override suspend fun deleteAllOutboxItems() {
+        outbox.value = emptyList()
+    }
+
+    override suspend fun deleteAllInspections() {
+        inspections.value = emptyList()
+    }
+}

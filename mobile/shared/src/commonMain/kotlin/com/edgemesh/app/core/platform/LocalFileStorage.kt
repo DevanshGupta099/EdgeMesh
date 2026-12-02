@@ -9,5 +9,14 @@ interface LocalFileStorage {
 
     suspend fun computeSha256Hex(path: String): String
 
-    suspend fun enforceLruCapBytes(directory: String, maxBytes: Long): Int
+    suspend fun enforceLruCapBytes(
+        directory: String,
+        maxBytes: Long = DEFAULT_LRU_CACHE_CAP_BYTES,
+    ): Int
+
+    companion object {
+        const val DEFAULT_LRU_CACHE_CAP_BYTES: Long = 200L * 1024L * 1024L
+    }
 }
+
+expect fun createPlatformFileStorage(): LocalFileStorage

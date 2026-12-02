@@ -5,3 +5,5 @@ interface SyncScheduler {
 
     suspend fun schedulePeriodicSync(intervalMinutes: Long = 15L)
 }
+
+expect fun createPlatformSyncScheduler(): SyncScheduler

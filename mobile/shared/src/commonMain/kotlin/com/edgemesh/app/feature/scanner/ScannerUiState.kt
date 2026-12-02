@@ -56,5 +56,5 @@ data class ScannerUiState(
         timestampEpochMs = 0L,
     ),
     val captureBanner: CaptureBanner? = null,
-    val sequenceCounter: Long = 3L,
+    val sequenceCounter: Long = 0L,
 )

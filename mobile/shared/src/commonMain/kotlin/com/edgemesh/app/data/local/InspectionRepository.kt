@@ -10,6 +10,16 @@ interface InspectionRepository {
 
     suspend fun saveInspection(record: InspectionRecord)
 
+    suspend fun getNextSequenceNumber(): Long
+
+    fun observePendingOutboxCount(): Flow<Int>
+
+    suspend fun markSynced(
+        idempotencyKey: String,
+        cloudRootCause: String?,
+        cloudSeverityScore: Float?,
+    )
+
     fun observeActiveModel(): Flow<ModelManifest>
 
     fun observeAllModels(): Flow<List<ModelManifest>>

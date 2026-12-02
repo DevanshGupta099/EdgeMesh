@@ -13,6 +13,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +27,7 @@ import com.edgemesh.app.core.designsystem.EdgeMeshTheme
 import com.edgemesh.app.core.designsystem.HistoryNavIcon
 import com.edgemesh.app.core.designsystem.ModelsNavIcon
 import com.edgemesh.app.core.designsystem.ScannerNavIcon
-import com.edgemesh.app.data.local.InMemoryInspectionRepository
+import com.edgemesh.app.data.local.EdgeMeshServices
 import com.edgemesh.app.feature.history.HistoryScreen
 import com.edgemesh.app.feature.history.HistoryViewModel
 import com.edgemesh.app.feature.models.ModelsScreen
@@ -43,12 +44,28 @@ private enum class EdgeMeshTab(val label: String) {
 @Composable
 fun App() {
     EdgeMeshTheme {
-        val repository = remember { InMemoryInspectionRepository() }
+        val repository = remember { EdgeMeshServices.repository }
+        val fileStorage = remember { EdgeMeshServices.fileStorage }
+        val outboxSyncEngine = remember { EdgeMeshServices.outboxSyncEngine }
+        val syncScheduler = remember { EdgeMeshServices.syncScheduler }
+
+        LaunchedEffect(syncScheduler) {
+            syncScheduler.schedulePeriodicSync(intervalMinutes = 15L)
+        }
+
         val scannerViewModel: ScannerViewModel = viewModel {
-            ScannerViewModel(repository = repository)
+            ScannerViewModel(
+                repository = repository,
+                fileStorage = fileStorage,
+                syncScheduler = syncScheduler,
+            )
         }
         val historyViewModel: HistoryViewModel = viewModel {
-            HistoryViewModel(repository = repository)
+            HistoryViewModel(
+                repository = repository,
+                outboxSyncEngine = outboxSyncEngine,
+                syncScheduler = syncScheduler,
+            )
         }
         val modelsViewModel: ModelsViewModel = viewModel {
             ModelsViewModel(repository = repository)

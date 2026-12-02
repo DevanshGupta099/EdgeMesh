@@ -3,6 +3,8 @@ package com.edgemesh.app.feature.scanner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.edgemesh.app.core.platform.ClockProvider
+import com.edgemesh.app.core.platform.LocalFileStorage
+import com.edgemesh.app.core.platform.SyncScheduler
 import com.edgemesh.app.core.platform.createPlatformClock
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.domain.model.DetectionBox
@@ -28,6 +30,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class ScannerViewModel(
     private val repository: InspectionRepository,
+    private val fileStorage: LocalFileStorage? = null,
+    private val syncScheduler: SyncScheduler? = null,
     private val router: HybridConfidenceRouter = HybridConfidenceRouter(),
     private val thermalGovernor: ThermalGovernor = ThermalGovernor(),
     private val clock: ClockProvider = createPlatformClock(),
@@ -62,6 +66,14 @@ class ScannerViewModel(
                     tick = 0,
                 ),
             )
+        }
+
+        viewModelScope.launch {
+            val nextSequence = repository.getNextSequenceNumber()
+            _uiState.update { state ->
+                val persistedMax = (nextSequence - 1L).coerceAtLeast(0L)
+                state.copy(sequenceCounter = maxOf(state.sequenceCounter, persistedMax))
+            }
         }
 
         viewModelScope.launch {
@@ -186,7 +198,21 @@ class ScannerViewModel(
         )
 
         viewModelScope.launch {
-            repository.saveInspection(record)
+            val resolvedCropPath = if (routing.targetCropRegion != null && fileStorage != null) {
+                val roiBytes = buildSimulatedCropPayload(
+                    idempotencyKey = idempotencyKey,
+                    pack = current.activePack,
+                    confidence = routing.topConfidence,
+                    crop = routing.targetCropRegion,
+                )
+                fileStorage.saveCropBytes("$idempotencyKey.jpg", roiBytes)
+            } else {
+                record.cropLocalPath
+            }
+            repository.saveInspection(record.copy(cropLocalPath = resolvedCropPath))
+            if (!current.isOfflineMode && syncStatus != SyncStatus.SYNCED) {
+                syncScheduler?.enqueueImmediateSync()
+            }
         }
 
         val (title, subtitle) = when (routing.decision) {
@@ -349,4 +375,14 @@ class ScannerViewModel(
             )
         }
     }
+
+    private fun buildSimulatedCropPayload(
+        idempotencyKey: String,
+        pack: DomainPack,
+        confidence: Float,
+        crop: com.edgemesh.app.domain.model.NormalizedRect,
+    ): ByteArray = (
+        "EDGEMESH_ROI_CROP|key=$idempotencyKey|pack=${pack.name}|conf=$confidence|" +
+            "rect=${crop.left},${crop.top},${crop.right},${crop.bottom}"
+        ).encodeToByteArray()
 }
