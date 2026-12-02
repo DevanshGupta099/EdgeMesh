@@ -3,6 +3,7 @@ package com.edgemesh.app.data.ota
 import com.edgemesh.app.core.platform.AndroidLocalFileStorage
 import com.edgemesh.app.core.platform.BenchmarkResult
 import com.edgemesh.app.core.platform.VisionEngine
+import com.edgemesh.app.data.local.BundledModelCatalog
 import com.edgemesh.app.data.local.InMemoryInspectionRepository
 import com.edgemesh.app.data.remote.EdgeMeshApiClient
 import com.edgemesh.app.data.remote.GatewayConfig
@@ -27,6 +28,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -195,8 +197,12 @@ class OtaModelManagerTest {
         assertEquals(2, fakeEngine.loadCalls)
         assertEquals("asset://models/edgemesh_detector_int8.tflite", fakeEngine.lastLoadedPath)
         val restoredActive = repository.observeActiveModel().first()
+        assertEquals(BundledModelCatalog.DEFAULT_BUNDLED_MODEL_ID, restoredActive.id)
+        assertEquals(BundledModelCatalog.DEFAULT_BUNDLED_MODEL_SEMVER, restoredActive.semver)
+        assertEquals(BundledModelCatalog.DEFAULT_BUNDLED_MODEL_SHA256, restoredActive.sha256Hash)
         assertEquals("asset://models/edgemesh_detector_int8.tflite", restoredActive.localFilePath)
         assertNull(restoredActive.previousLocalFilePath)
+        assertFalse(File(promotedPath).exists(), "Discarded rolled-back OTA artifact should be cleaned up")
         apiClient.close()
     }
 

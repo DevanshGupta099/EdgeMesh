@@ -209,6 +209,14 @@ actual fun CameraPreviewSurface(
                     }.getOrDefault(false)
                     latestOnFrontAvail(hasFront && hasBack)
 
+                    val selector = when {
+                        useFrontCamera && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
+                        hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
+                        hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
+                        else -> throw IllegalStateException("No camera lens found on device")
+                    }
+                    val mirrorFrontFrame = selector == CameraSelector.DEFAULT_FRONT_CAMERA
+
                     val preview = Preview.Builder().build().apply {
                         surfaceProvider = previewView.surfaceProvider
                     }
@@ -234,7 +242,10 @@ actual fun CameraPreviewSurface(
                                 return@setAnalyzer
                             }
 
-                            val upright = extractUprightRgba(imageProxy)
+                            val upright = extractUprightRgba(
+                                imageProxy = imageProxy,
+                                mirrorHorizontally = mirrorFrontFrame,
+                            )
                             imageProxy.close()
 
                             val result = runBlocking {
@@ -263,13 +274,6 @@ actual fun CameraPreviewSurface(
                         } finally {
                             runCatching { imageProxy.close() }
                         }
-                    }
-
-                    val selector = when {
-                        useFrontCamera && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
-                        hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
-                        hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
-                        else -> throw IllegalStateException("No camera lens found on device")
                     }
 
                     provider.unbindAll()
@@ -332,7 +336,10 @@ private data class UprightRgbaFrame(
     val height: Int,
 )
 
-private fun extractUprightRgba(imageProxy: ImageProxy): UprightRgbaFrame {
+private fun extractUprightRgba(
+    imageProxy: ImageProxy,
+    mirrorHorizontally: Boolean = false,
+): UprightRgbaFrame {
     val width = imageProxy.width
     val height = imageProxy.height
     val rotation = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
@@ -356,23 +363,26 @@ private fun extractUprightRgba(imageProxy: ImageProxy): UprightRgbaFrame {
         }
     }
 
-    if (rotation == 0) {
+    if (rotation == 0 && !mirrorHorizontally) {
         return UprightRgbaFrame(bytes = rawRgba, width = width, height = height)
     }
 
     val srcBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    var rotatedBitmap: Bitmap? = null
+    var transformedBitmap: Bitmap? = null
     return try {
         srcBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rawRgba))
-        val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-        rotatedBitmap = Bitmap.createBitmap(srcBitmap, 0, 0, width, height, matrix, false)
-        val outW = rotatedBitmap.width
-        val outH = rotatedBitmap.height
+        val matrix = Matrix().apply {
+            if (rotation != 0) postRotate(rotation.toFloat())
+            if (mirrorHorizontally) postScale(-1f, 1f)
+        }
+        transformedBitmap = Bitmap.createBitmap(srcBitmap, 0, 0, width, height, matrix, false)
+        val outW = transformedBitmap.width
+        val outH = transformedBitmap.height
         val outBytes = ByteArray(outW * outH * 4)
-        rotatedBitmap.copyPixelsToBuffer(ByteBuffer.wrap(outBytes))
+        transformedBitmap.copyPixelsToBuffer(ByteBuffer.wrap(outBytes))
         UprightRgbaFrame(bytes = outBytes, width = outW, height = outH)
     } finally {
-        rotatedBitmap?.let { if (!it.isRecycled && it !== srcBitmap) it.recycle() }
+        transformedBitmap?.let { if (!it.isRecycled && it !== srcBitmap) it.recycle() }
         if (!srcBitmap.isRecycled) srcBitmap.recycle()
     }
 }

@@ -14,4 +14,5 @@ data class ModelManifest(
     val canaryCohortPercent: Int,
     val localFilePath: String? = null,
     val previousLocalFilePath: String? = null,
+    val previousManifestJson: String? = null,
 )

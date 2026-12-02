@@ -1,12 +1,15 @@
 package com.edgemesh.app.feature.auth
 
 import androidx.lifecycle.ViewModel
+import com.edgemesh.app.core.platform.ClockProvider
+import com.edgemesh.app.core.platform.createPlatformClock
 import com.edgemesh.app.data.local.prefs.AppPreferences
 import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.data.local.prefs.UserRole
 import com.edgemesh.app.data.remote.GatewayConfig
 import com.edgemesh.app.data.remote.GatewayConfigStore
 import com.edgemesh.app.data.remote.TransportMode
+import com.edgemesh.app.domain.router.UuidV7Generator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +20,7 @@ data class AuthUiState(
     val password: String = "",
     val orgId: String = AppPreferencesSnapshot.DEFAULT_ORG_ID,
     val gatewayUrl: String = GatewayConfig.DEFAULT_GATEWAY_URL,
+    val bearerToken: String = "",
     val selectedRole: UserRole = UserRole.INSPECTOR,
     val isCreateAccountMode: Boolean = false,
     val deviceId: String = AppPreferencesSnapshot.DEFAULT_DEVICE_ID,
@@ -26,6 +30,8 @@ data class AuthUiState(
 class AuthViewModel(
     private val appPreferences: AppPreferences,
     private val gatewayConfigStore: GatewayConfigStore,
+    private val clock: ClockProvider = createPlatformClock(),
+    private val uuidGenerator: UuidV7Generator = UuidV7Generator(clock = clock),
 ) : ViewModel() {
 
     private val initialPrefs = appPreferences.snapshot()
@@ -35,6 +41,9 @@ class AuthViewModel(
             email = initialPrefs.userEmail.orEmpty(),
             orgId = initialPrefs.orgId,
             gatewayUrl = initialPrefs.gatewayBaseUrl,
+            bearerToken = initialPrefs.authToken
+                ?.takeUnless { it.startsWith(SANDBOX_SESSION_PREFIX) }
+                .orEmpty(),
             selectedRole = initialPrefs.userRole,
             deviceId = initialPrefs.deviceId,
         ),
@@ -57,6 +66,10 @@ class AuthViewModel(
         _uiState.update { it.copy(gatewayUrl = gatewayUrl, errorMessage = null) }
     }
 
+    fun onBearerTokenChange(token: String) {
+        _uiState.update { it.copy(bearerToken = token, errorMessage = null) }
+    }
+
     fun onSelectRole(role: UserRole) {
         _uiState.update { it.copy(selectedRole = role) }
     }
@@ -75,6 +88,7 @@ class AuthViewModel(
         val cleanEmail = current.email.trim()
         val cleanOrgId = current.orgId.trim()
         val cleanPassword = current.password
+        val cleanBearerToken = current.bearerToken.trim().takeIf { it.isNotBlank() }
 
         when {
             cleanEmail.isBlank() || !cleanEmail.contains("@") -> {
@@ -95,16 +109,26 @@ class AuthViewModel(
         if (cleanGatewayUrl.isNotBlank()) {
             gatewayConfigStore.setBaseUrl(cleanGatewayUrl)
         }
-        val sessionToken = "em-sess-${cleanEmail.hashCode().toUInt().toString(16)}-${cleanOrgId.hashCode().toUInt().toString(16)}"
+
+        // Real OIDC/JWT bearer tokens activate LIVE_GATEWAY mode; without one, stay strictly in
+        // SANDBOX_LOOPBACK with an ephemeral UUIDv7 local session marker that EdgeMeshApiClient
+        // never transmits as a Bearer header.
+        val resolvedToken = if (cleanBearerToken != null) {
+            gatewayConfigStore.setMode(TransportMode.LIVE_GATEWAY)
+            cleanBearerToken
+        } else {
+            gatewayConfigStore.setMode(TransportMode.SANDBOX_LOOPBACK)
+            "$SANDBOX_SESSION_PREFIX${uuidGenerator.generate()}"
+        }
 
         appPreferences.setAuthSession(
             isAuthenticated = true,
             userEmail = cleanEmail,
             userRole = current.selectedRole,
             orgId = cleanOrgId,
-            authToken = sessionToken,
+            authToken = resolvedToken,
         )
-        gatewayConfigStore.setAuthToken(sessionToken)
+        gatewayConfigStore.setAuthToken(resolvedToken)
     }
 
     fun continueInOfflineFieldMode() {
@@ -123,5 +147,9 @@ class AuthViewModel(
             orgId = cleanOrgId,
             authToken = null,
         )
+    }
+
+    companion object {
+        const val SANDBOX_SESSION_PREFIX: String = AppPreferencesSnapshot.SANDBOX_SESSION_PREFIX
     }
 }

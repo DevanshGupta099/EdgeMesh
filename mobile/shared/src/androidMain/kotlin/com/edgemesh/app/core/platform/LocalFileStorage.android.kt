@@ -138,10 +138,20 @@ class AndroidLocalFileStorage(
             }
         }
 
-    override suspend fun enforceLruCapBytes(directory: String, maxBytes: Long): Int =
+    override suspend fun enforceLruCapBytes(
+        directory: String,
+        maxBytes: Long,
+        protectedPaths: Set<String>,
+    ): Int =
         withContext(Dispatchers.IO) {
             val dir = resolvePath(directory)
             if (!dir.exists() || !dir.isDirectory) return@withContext 0
+
+            val normalizedProtected = protectedPaths
+                .asSequence()
+                .filter { it.isNotBlank() }
+                .map { resolvePath(it).absolutePath }
+                .toSet()
 
             val files = dir.walkTopDown()
                 .filter { it.isFile && !it.name.endsWith(".tmp") }
@@ -157,6 +167,7 @@ class AndroidLocalFileStorage(
             var evicted = 0
             for (candidate in sortedOldestFirst) {
                 if (totalBytes <= maxBytes) break
+                if (candidate.absolutePath in normalizedProtected) continue
                 val fileSize = candidate.length()
                 if (candidate.delete()) {
                     totalBytes -= fileSize

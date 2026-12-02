@@ -26,6 +26,9 @@ data class BenchmarkResult(
 interface VisionEngine {
     val activeDelegate: HardwareDelegate
 
+    val isLiveCaptureSupported: Boolean
+        get() = true
+
     val lastInferenceDurationMs: Double
         get() = 0.0
 

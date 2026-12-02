@@ -10,6 +10,7 @@ import com.edgemesh.app.core.platform.TelemetryProvider
 import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.core.platform.createPlatformClock
 import com.edgemesh.app.core.platform.decodeImageBitmap
+import com.edgemesh.app.data.local.BundledModelCatalog
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.data.local.prefs.AppPreferences
 import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
@@ -25,6 +26,7 @@ import com.edgemesh.app.domain.model.TelemetrySnapshot
 import com.edgemesh.app.domain.model.ThermalState
 import com.edgemesh.app.domain.router.HybridConfidenceRouter
 import com.edgemesh.app.domain.router.ThermalGovernor
+import com.edgemesh.app.domain.router.ThrottlePolicy
 import com.edgemesh.app.domain.router.UuidV7Generator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +34,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -48,7 +52,7 @@ class ScannerViewModel(
     private val telemetryProvider: TelemetryProvider? = null,
     private val appPreferences: AppPreferences? = null,
     private val resolveModelPath: (ModelManifest) -> String = {
-        it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
+        it.localFilePath ?: BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI
     },
     private val router: HybridConfidenceRouter = HybridConfidenceRouter(),
     private val thermalGovernor: ThermalGovernor = ThermalGovernor(),
@@ -63,13 +67,19 @@ class ScannerViewModel(
         val height: Int,
     )
 
-    private val initialMode = if (visionEngine != null) ScannerMode.LIVE else ScannerMode.SIM
+    private val initialMode = if (visionEngine != null && visionEngine.isLiveCaptureSupported) {
+        ScannerMode.LIVE
+    } else {
+        ScannerMode.SIM
+    }
     private val _uiState = MutableStateFlow(ScannerUiState(mode = initialMode))
     val uiState: StateFlow<ScannerUiState> = _uiState.asStateFlow()
 
     private var frameTick = 0
     private var bannerDismissJob: Job? = null
     private var latestActiveManifest: ModelManifest? = null
+    private var preferredDelegatePreference: HardwareDelegate =
+        appPreferences?.snapshot()?.preferredDelegate ?: HardwareDelegate.NPU
 
     @Volatile
     private var latestLiveFrame: CapturedLiveFrame? = null
@@ -140,8 +150,32 @@ class ScannerViewModel(
                     }
                 }
                 if (visionEngine != null) {
-                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
+                    loadEngineForManifest(
+                        manifest,
+                        effectiveDelegateChain(
+                            _uiState.value.throttlePolicy,
+                            preferredDelegatePreference,
+                        ),
+                    )
                 }
+            }
+        }
+
+        if (appPreferences != null) {
+            viewModelScope.launch {
+                appPreferences.state
+                    .map { it.preferredDelegate }
+                    .distinctUntilChanged()
+                    .collect { preferred ->
+                        preferredDelegatePreference = preferred
+                        val manifest = latestActiveManifest
+                        if (visionEngine != null && manifest != null) {
+                            loadEngineForManifest(
+                                manifest,
+                                effectiveDelegateChain(_uiState.value.throttlePolicy, preferred),
+                            )
+                        }
+                    }
             }
         }
 
@@ -168,7 +202,10 @@ class ScannerViewModel(
 
                     if (fallbackChanged && visionEngine != null) {
                         latestActiveManifest?.let { manifest ->
-                            loadEngineForManifest(manifest, newPolicy.preferredDelegateFallback)
+                            loadEngineForManifest(
+                                manifest,
+                                effectiveDelegateChain(newPolicy, preferredDelegatePreference),
+                            )
                         }
                     }
                 }
@@ -184,6 +221,21 @@ class ScannerViewModel(
                         stepSimulatedFrame()
                     }
                 }
+            }
+        }
+    }
+
+    private fun effectiveDelegateChain(
+        policy: ThrottlePolicy,
+        preferred: HardwareDelegate,
+    ): List<HardwareDelegate> {
+        if (preferred !in policy.preferredDelegateFallback) {
+            return policy.preferredDelegateFallback
+        }
+        return buildList {
+            add(preferred)
+            policy.preferredDelegateFallback.forEach { candidate ->
+                if (candidate != preferred) add(candidate)
             }
         }
     }
@@ -230,7 +282,10 @@ class ScannerViewModel(
             }
             latestActiveManifest?.let { manifest ->
                 viewModelScope.launch {
-                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
+                    loadEngineForManifest(
+                        manifest,
+                        effectiveDelegateChain(_uiState.value.throttlePolicy, preferredDelegatePreference),
+                    )
                 }
             }
         } else {
@@ -312,18 +367,12 @@ class ScannerViewModel(
                 }
 
                 if (!engine.isModelLoaded) {
-                    val manifest = latestActiveManifest ?: ModelManifest(
-                        id = "logistics-v1.0.0-int8",
-                        domainPack = _uiState.value.activePack,
-                        semver = _uiState.value.activeModelVersion,
-                        quantizationType = "INT8",
-                        fileSizeBytes = 4_563_519L,
-                        sha256Hash = "",
-                        downloadUrl = "",
-                        canaryCohortPercent = 100,
-                        localFilePath = "asset://models/edgemesh_detector_int8.tflite",
+                    val manifest = latestActiveManifest
+                        ?: BundledModelCatalog.fallbackManifestFor(_uiState.value.activePack)
+                    loadEngineForManifest(
+                        manifest,
+                        effectiveDelegateChain(_uiState.value.throttlePolicy, preferredDelegatePreference),
                     )
-                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
                 }
 
                 val result = engine.analyzeFrameTimed(
@@ -502,18 +551,16 @@ class ScannerViewModel(
 
         val syncStatus = when (routing.decision) {
             RoutingDecision.CLOUD_ESCALATED -> SyncStatus.PENDING_ESCALATION
-            RoutingDecision.LOCAL_RESOLVED -> {
-                if (current.isOfflineMode) SyncStatus.PENDING_LOCAL else SyncStatus.SYNCED
-            }
-            RoutingDecision.DISCARDED -> {
-                if (current.isOfflineMode) SyncStatus.PENDING_LOCAL else SyncStatus.SYNCED
-            }
+            // Routine local detections still sync lightweight metadata (zero crop upload, zero cloud LLM spend)
+            // so the fleet dashboard and rolling confidence-drift detector stay accurate.
+            RoutingDecision.LOCAL_RESOLVED -> SyncStatus.PENDING_LOCAL
+            RoutingDecision.DISCARDED -> SyncStatus.SYNCED
         }
 
-        val initialExtension = if (isRealFrame) "webp" else "jpg"
+        val initialExtension = if (isRealFrame) "webp" else "txt"
 
         val record = InspectionRecord(
-            id = "insp-${nextSequence.toString().padStart(3, '0')}",
+            id = idempotencyKey,
             clientIdempotencyKey = idempotencyKey,
             orgId = prefs?.orgId ?: AppPreferencesSnapshot.DEFAULT_ORG_ID,
             deviceId = prefs?.deviceId ?: AppPreferencesSnapshot.DEFAULT_DEVICE_ID,
@@ -553,7 +600,7 @@ class ScannerViewModel(
                             confidence = routing.topConfidence,
                             crop = routing.targetCropRegion,
                         )
-                        fileStorage.saveCropBytes("$idempotencyKey.jpg", fallbackPayload)
+                        fileStorage.saveCropBytes("$idempotencyKey.txt", fallbackPayload)
                     }
                 } else {
                     val roiBytes = buildSimulatedCropPayload(
@@ -562,7 +609,7 @@ class ScannerViewModel(
                         confidence = routing.topConfidence,
                         crop = routing.targetCropRegion,
                     )
-                    fileStorage.saveCropBytes("$idempotencyKey.jpg", roiBytes)
+                    fileStorage.saveCropBytes("$idempotencyKey.txt", roiBytes)
                 }
             } else {
                 record.cropLocalPath

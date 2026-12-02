@@ -63,6 +63,7 @@ import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.ModelManifest
 import com.edgemesh.app.domain.model.ThermalState
+import com.edgemesh.app.feature.auth.AuthViewModel
 
 @Composable
 fun ModelsScreen(
@@ -292,7 +293,8 @@ fun ModelsScreen(
                 roleName = state.session.userRole.displayName,
                 orgId = state.session.orgId,
                 deviceId = state.session.deviceId,
-                isOfflineSession = state.session.authToken == null,
+                isOfflineSession = state.session.authToken.isNullOrBlank() ||
+                    state.session.authToken.startsWith(AuthViewModel.SANDBOX_SESSION_PREFIX),
                 onSignOut = viewModel::signOut,
             )
         }
@@ -338,8 +340,13 @@ private fun ActivePackCard(manifest: ModelManifest) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val sizeLabel = if (manifest.fileSizeBytes > 0L) {
+                formatFileSizeMb(manifest.fileSizeBytes)
+            } else {
+                "OTA pending"
+            }
             Text(
-                text = "${manifest.semver} · ${manifest.quantizationType} · ${formatFileSizeMb(manifest.fileSizeBytes)}",
+                text = "${manifest.semver} · ${manifest.quantizationType} · $sizeLabel",
                 style = EdgeMeshMonoStyles.HudReadout,
                 color = EdgeMeshColors.TextPrimary,
             )
@@ -371,13 +378,18 @@ private fun ActivePackCard(manifest: ModelManifest) {
         HorizontalDivider(thickness = 0.5.dp, color = EdgeMeshColors.InnerDivider)
         Spacer(modifier = Modifier.height(10.dp))
 
+        val isArtifactVerified = manifest.sha256Hash.isNotBlank() && !manifest.localFilePath.isNullOrBlank()
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "SHA-256 ${manifest.sha256Hash.take(14)}…${manifest.sha256Hash.takeLast(8)}",
+                text = if (manifest.sha256Hash.isNotBlank()) {
+                    "SHA-256 ${manifest.sha256Hash.take(14)}…${manifest.sha256Hash.takeLast(8)}"
+                } else {
+                    "No domain weights downloaded · using fallback runtime"
+                },
                 style = EdgeMeshMonoStyles.HashOrKey,
                 color = EdgeMeshColors.TextMuted,
                 maxLines = 1,
@@ -385,13 +397,21 @@ private fun ActivePackCard(manifest: ModelManifest) {
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CheckmarkIcon(tint = EdgeMeshColors.StatusHealthy)
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "Verified",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = EdgeMeshColors.TextSecondary,
+            if (isArtifactVerified) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CheckmarkIcon(tint = EdgeMeshColors.StatusHealthy)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Verified",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EdgeMeshColors.TextSecondary,
+                    )
+                }
+            } else {
+                InlineStatusDot(
+                    label = "OTA pending",
+                    color = EdgeMeshColors.StatusAmber,
+                    textColor = EdgeMeshColors.TextSecondary,
                 )
             }
         }

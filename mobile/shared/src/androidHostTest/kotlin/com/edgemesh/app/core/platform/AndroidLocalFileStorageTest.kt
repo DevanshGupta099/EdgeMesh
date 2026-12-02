@@ -69,4 +69,26 @@ class AndroidLocalFileStorageTest {
         assertFalse(File(middlePath).exists())
         assertTrue(File(newestPath).exists())
     }
+
+    @Test
+    fun enforceLruCapBytesSkipsProtectedPaths() = runBlocking {
+        val oldestProtected = storage.saveCropBytes("crop_protected.webp", ByteArray(60) { 1 })
+        val middleUnprotected = storage.saveCropBytes("crop_middle.webp", ByteArray(60) { 2 })
+        val newestUnprotected = storage.saveCropBytes("crop_newest.webp", ByteArray(60) { 3 })
+
+        assertTrue(File(oldestProtected).setLastModified(1_000_000L))
+        assertTrue(File(middleUnprotected).setLastModified(2_000_000L))
+        assertTrue(File(newestUnprotected).setLastModified(3_000_000L))
+
+        val evictedCount = storage.enforceLruCapBytes(
+            directory = "crops",
+            maxBytes = 100L,
+            protectedPaths = setOf(oldestProtected),
+        )
+
+        assertEquals(2, evictedCount)
+        assertTrue(File(oldestProtected).exists())
+        assertFalse(File(middleUnprotected).exists())
+        assertFalse(File(newestUnprotected).exists())
+    }
 }

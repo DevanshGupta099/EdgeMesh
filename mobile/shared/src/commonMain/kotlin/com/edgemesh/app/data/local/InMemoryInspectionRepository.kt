@@ -1,5 +1,6 @@
 package com.edgemesh.app.data.local
 
+import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.InspectionRecord
@@ -13,48 +14,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.Json
 
-class InMemoryInspectionRepository : InspectionRepository {
+class InMemoryInspectionRepository(
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    },
+) : InspectionRepository {
 
-    private val defaultModels: List<ModelManifest> = listOf(
-        ModelManifest(
-            id = "logistics-v1.0.0-int8",
-            domainPack = DomainPack.LOGISTICS,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 4_563_519L,
-            sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
-            downloadUrl = "https://ota.edgemesh.io/models/logistics/v1.0.0/logistics-int8.tflite",
-            canaryCohortPercent = 100,
-            localFilePath = "asset://models/edgemesh_detector_int8.tflite",
-        ),
-        ModelManifest(
-            id = "safety-v1.0.0-int8",
-            domainPack = DomainPack.SAFETY,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 18_432_000L,
-            sha256Hash = "7c12d84f6b0e91a53c2f8d4e7a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6071",
-            downloadUrl = "https://ota.edgemesh.io/models/safety/v1.0.0/safety-int8.tflite",
-            canaryCohortPercent = 25,
-        ),
-        ModelManifest(
-            id = "facility-v1.0.0-int8",
-            domainPack = DomainPack.FACILITY,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 16_105_472L,
-            sha256Hash = "e91b04a7c5f32d6814b9e0a2c7f5d38192a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
-            downloadUrl = "https://ota.edgemesh.io/models/facility/v1.0.0/facility-int8.tflite",
-            canaryCohortPercent = 10,
-        ),
-    )
+    private val defaultModels: List<ModelManifest> = BundledModelCatalog.defaultManifests
 
     private val seededRecords: List<InspectionRecord> = listOf(
         InspectionRecord(
             id = "insp-003",
             clientIdempotencyKey = "019ab412-9040-7f12-8a3b-4c910e2a3b03",
-            orgId = "org-edgemesh-ind",
+            orgId = AppPreferencesSnapshot.DEFAULT_ORG_ID,
             deviceId = "edge-handheld-04",
             modelVersion = "v1.0.0",
             domainPack = DomainPack.FACILITY,
@@ -82,7 +57,7 @@ class InMemoryInspectionRepository : InspectionRepository {
         InspectionRecord(
             id = "insp-002",
             clientIdempotencyKey = "019ab410-12a4-7b8e-9c12-71a2b3c4d502",
-            orgId = "org-edgemesh-ind",
+            orgId = AppPreferencesSnapshot.DEFAULT_ORG_ID,
             deviceId = "edge-handheld-04",
             modelVersion = "v1.0.0",
             domainPack = DomainPack.SAFETY,
@@ -110,7 +85,7 @@ class InMemoryInspectionRepository : InspectionRepository {
         InspectionRecord(
             id = "insp-001",
             clientIdempotencyKey = "019ab40c-6820-7d41-a110-112233445501",
-            orgId = "org-edgemesh-ind",
+            orgId = AppPreferencesSnapshot.DEFAULT_ORG_ID,
             deviceId = "edge-handheld-04",
             modelVersion = "v1.0.0",
             domainPack = DomainPack.LOGISTICS,
@@ -201,9 +176,14 @@ class InMemoryInspectionRepository : InspectionRepository {
         previousLocalFilePath: String?,
     ) {
         _models.update { current ->
+            val existing = current.firstOrNull { it.domainPack == manifest.domainPack }
+            val previousSnapshotJson = existing
+                ?.copy(previousLocalFilePath = null, previousManifestJson = null)
+                ?.let { snapshot -> json.encodeToString(snapshot) }
             val updated = manifest.copy(
                 localFilePath = newLocalFilePath,
                 previousLocalFilePath = previousLocalFilePath,
+                previousManifestJson = previousSnapshotJson,
             )
             current.filterNot { it.domainPack == manifest.domainPack } + updated
         }
@@ -213,11 +193,25 @@ class InMemoryInspectionRepository : InspectionRepository {
         var rolledBack: ModelManifest? = null
         _models.update { current ->
             current.map { model ->
-                if (model.domainPack == pack && !model.previousLocalFilePath.isNullOrBlank()) {
-                    val restored = model.copy(
-                        localFilePath = model.previousLocalFilePath,
-                        previousLocalFilePath = null,
-                    )
+                if (model.domainPack == pack &&
+                    (!model.previousManifestJson.isNullOrBlank() || !model.previousLocalFilePath.isNullOrBlank())
+                ) {
+                    val snapshotRestored = model.previousManifestJson
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { raw -> runCatching { json.decodeFromString<ModelManifest>(raw) }.getOrNull() }
+                    val restored = if (snapshotRestored != null) {
+                        snapshotRestored.copy(
+                            localFilePath = snapshotRestored.localFilePath ?: model.previousLocalFilePath,
+                            previousLocalFilePath = null,
+                            previousManifestJson = null,
+                        )
+                    } else {
+                        model.copy(
+                            localFilePath = model.previousLocalFilePath,
+                            previousLocalFilePath = null,
+                            previousManifestJson = null,
+                        )
+                    }
                     rolledBack = restored
                     restored
                 } else {

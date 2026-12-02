@@ -2,8 +2,11 @@ package com.edgemesh.app.feature.models
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.edgemesh.app.core.designsystem.formatFileSizeMb
+import com.edgemesh.app.core.designsystem.formatFixed
 import com.edgemesh.app.core.platform.BenchmarkResult
 import com.edgemesh.app.core.platform.VisionEngine
+import com.edgemesh.app.data.local.BundledModelCatalog
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.data.local.prefs.AppPreferences
 import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
@@ -61,12 +64,14 @@ class ModelsViewModel(
     private val otaModelManager: OtaModelManager? = null,
     private val appPreferences: AppPreferences? = null,
     private val resolveModelPath: (ModelManifest) -> String = {
-        it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
+        it.localFilePath ?: BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI
     },
     thermalGovernor: ThermalGovernor = ThermalGovernor(),
 ) : ViewModel() {
 
-    private val preferredDelegate = MutableStateFlow(HardwareDelegate.NPU)
+    private val localPreferredDelegate = MutableStateFlow(
+        appPreferences?.snapshot()?.preferredDelegate ?: HardwareDelegate.NPU,
+    )
     private val isBenchmarkRunning = MutableStateFlow(false)
     private val liveBenchmarkResult = MutableStateFlow<BenchmarkResult?>(null)
     private val benchmarkError = MutableStateFlow<String?>(null)
@@ -76,29 +81,51 @@ class ModelsViewModel(
         ThermalPolicyRow(state = state, policy = thermalGovernor.policyFor(state))
     }
 
-    private val referenceBenchmarks: List<QuantizationBenchmark> = listOf(
-        QuantizationBenchmark(
-            precision = "FP32",
-            avgLatencyMs = "48.6 ms",
-            modelSize = "56.4 MB",
-            mapScore = "0.842 mAP",
-            note = "Baseline reference",
-        ),
-        QuantizationBenchmark(
-            precision = "FP16",
-            avgLatencyMs = "23.1 ms",
-            modelSize = "28.3 MB",
-            mapScore = "0.839 mAP",
-            note = "GPU preferred",
-        ),
-        QuantizationBenchmark(
-            precision = "INT8",
-            avgLatencyMs = "11.8 ms",
-            modelSize = "4.4 MB",
-            mapScore = "0.831 mAP",
-            note = "Active edge pack (NPU)",
-        ),
-    )
+    private fun buildBenchmarkRows(
+        activeModel: ModelManifest?,
+        liveResult: BenchmarkResult?,
+    ): List<QuantizationBenchmark> {
+        val activeSizeText = when {
+            liveResult != null && liveResult.modelSizeBytes > 0L -> formatFileSizeMb(liveResult.modelSizeBytes)
+            activeModel != null && activeModel.fileSizeBytes > 0L -> formatFileSizeMb(activeModel.fileSizeBytes)
+            else -> "OTA pending"
+        }
+        val activeRow = if (liveResult != null && liveResult.p50Ms > 0.0) {
+            QuantizationBenchmark(
+                precision = activeModel?.quantizationType ?: "INT8",
+                avgLatencyMs = "${formatFixed(liveResult.p50Ms, 1)} ms",
+                modelSize = activeSizeText,
+                mapScore = "${formatFixed(liveResult.avgFps, 1)} fps",
+                note = "Measured (${liveResult.resolvedDelegate.name})",
+            )
+        } else {
+            QuantizationBenchmark(
+                precision = activeModel?.quantizationType ?: "INT8",
+                avgLatencyMs = "Run test",
+                modelSize = activeSizeText,
+                mapScore = "Unmeasured",
+                note = "Active edge pack",
+            )
+        }
+
+        return listOf(
+            QuantizationBenchmark(
+                precision = "FP32",
+                avgLatencyMs = "~48.6 ms",
+                modelSize = "56.4 MB",
+                mapScore = "0.842 mAP",
+                note = "Spec reference",
+            ),
+            QuantizationBenchmark(
+                precision = "FP16",
+                avgLatencyMs = "~23.1 ms",
+                modelSize = "28.3 MB",
+                mapScore = "0.839 mAP",
+                note = "Spec reference",
+            ),
+            activeRow,
+        )
+    }
 
     private val benchmarkState = combine(
         isBenchmarkRunning,
@@ -120,16 +147,17 @@ class ModelsViewModel(
     val uiState: StateFlow<ModelsUiState> = combine(
         repository.observeAllModels(),
         repository.observeActiveModel(),
-        preferredDelegate,
+        localPreferredDelegate,
         benchmarkState,
         gatewayAndOtaState,
-    ) { allModels, activeModel, delegate, bench, extra ->
+    ) { allModels, activeModel, localDelegate, bench, extra ->
+        val resolvedDelegate = if (appPreferences != null) extra.session.preferredDelegate else localDelegate
         ModelsUiState(
             models = allModels,
             activeModel = activeModel,
-            preferredDelegate = delegate,
+            preferredDelegate = resolvedDelegate,
             thermalPolicies = policyTable,
-            benchmarks = referenceBenchmarks,
+            benchmarks = buildBenchmarkRows(activeModel = activeModel, liveResult = bench.second),
             isBenchmarkRunning = bench.first,
             liveBenchmarkResult = bench.second,
             benchmarkError = bench.third,
@@ -142,8 +170,9 @@ class ModelsViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = ModelsUiState(
+            preferredDelegate = appPreferences?.snapshot()?.preferredDelegate ?: HardwareDelegate.NPU,
             thermalPolicies = policyTable,
-            benchmarks = referenceBenchmarks,
+            benchmarks = buildBenchmarkRows(activeModel = null, liveResult = null),
         ),
     )
 
@@ -154,7 +183,8 @@ class ModelsViewModel(
     }
 
     fun selectDelegate(delegate: HardwareDelegate) {
-        preferredDelegate.value = delegate
+        localPreferredDelegate.value = delegate
+        appPreferences?.setPreferredDelegate(delegate)
     }
 
     fun setTransportMode(mode: TransportMode) {
@@ -206,17 +236,9 @@ class ModelsViewModel(
         if (isBenchmarkRunning.value) return
 
         val snapshot = uiState.value
-        val manifest = snapshot.activeModel ?: snapshot.models.firstOrNull() ?: ModelManifest(
-            id = "logistics-v1.0.0-int8",
-            domainPack = DomainPack.LOGISTICS,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 4_563_519L,
-            sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
-            downloadUrl = "https://ota.edgemesh.io/models/logistics/v1.0.0/logistics-int8.tflite",
-            canaryCohortPercent = 100,
-            localFilePath = "asset://models/edgemesh_detector_int8.tflite",
-        )
+        val manifest = snapshot.activeModel
+            ?: snapshot.models.firstOrNull()
+            ?: BundledModelCatalog.defaultLogisticsManifest
         val requested = snapshot.preferredDelegate
         val delegateChain = buildList {
             add(requested)

@@ -112,6 +112,12 @@ fun AuthScreen(
                     onValueChange = viewModel::onGatewayUrlChange,
                     placeholder = "Gateway URL (optional)",
                 )
+                StudioTextField(
+                    value = state.bearerToken,
+                    onValueChange = viewModel::onBearerTokenChange,
+                    placeholder = "OIDC / JWT Bearer Token (optional for Live)",
+                    isPassword = true,
+                )
             }
 
             // Compact Role Segmented Control

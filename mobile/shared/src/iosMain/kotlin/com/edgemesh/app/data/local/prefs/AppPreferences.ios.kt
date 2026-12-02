@@ -2,6 +2,7 @@ package com.edgemesh.app.data.local.prefs
 
 import com.edgemesh.app.data.remote.GatewayConfig
 import com.edgemesh.app.data.remote.TransportMode
+import com.edgemesh.app.domain.model.HardwareDelegate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,10 @@ class IosAppPreferences(
         val mode = TransportMode.entries.firstOrNull { it.name == modeName }
             ?: TransportMode.SANDBOX_LOOPBACK
 
+        val delegateName = defaults.stringForKey(KEY_PREFERRED_DELEGATE)
+        val delegate = HardwareDelegate.entries.firstOrNull { it.name == delegateName }
+            ?: HardwareDelegate.NPU
+
         _state = MutableStateFlow(
             AppPreferencesSnapshot(
                 isAuthenticated = defaults.boolForKey(KEY_IS_AUTHENTICATED),
@@ -41,6 +46,7 @@ class IosAppPreferences(
                 gatewayMode = mode,
                 gatewayBaseUrl = defaults.stringForKey(KEY_GATEWAY_URL)?.takeIf { it.isNotBlank() }
                     ?: GatewayConfig.DEFAULT_GATEWAY_URL,
+                preferredDelegate = delegate,
             ),
         )
     }
@@ -122,6 +128,12 @@ class IosAppPreferences(
         _state.update { it.copy(authToken = cleanToken) }
     }
 
+    override fun setPreferredDelegate(delegate: HardwareDelegate) {
+        defaults.setObject(delegate.name, forKey = KEY_PREFERRED_DELEGATE)
+        defaults.synchronize()
+        _state.update { it.copy(preferredDelegate = delegate) }
+    }
+
     private companion object {
         const val KEY_IS_AUTHENTICATED = "edgemesh_is_authenticated"
         const val KEY_USER_EMAIL = "edgemesh_user_email"
@@ -131,6 +143,7 @@ class IosAppPreferences(
         const val KEY_AUTH_TOKEN = "edgemesh_auth_token"
         const val KEY_GATEWAY_MODE = "edgemesh_gateway_mode"
         const val KEY_GATEWAY_URL = "edgemesh_gateway_base_url"
+        const val KEY_PREFERRED_DELEGATE = "edgemesh_preferred_delegate"
     }
 }
 

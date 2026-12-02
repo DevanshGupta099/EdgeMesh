@@ -212,7 +212,7 @@ class OutboxSyncEngineTest {
                 "/edgemesh.v1.TelemetryService/IngestTelemetryBatch" -> {
                     telemetryBodies += request.body.toByteArray().decodeToString()
                     respond(
-                        content = """{"acceptedSamples":1}""",
+                        content = """{"ingestedCount":1}""",
                         status = HttpStatusCode.OK,
                         headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                     )
@@ -317,6 +317,55 @@ class OutboxSyncEngineTest {
         assertEquals(0, repository.observeInspections().first().size)
         assertEquals(0, repository.observePendingOutboxCount().first())
         assertFalse(File(cropPath).exists())
+    }
+
+    @Test
+    fun lruEvictionNeverDeletesUnsyncedOutboxCropFiles() = runBlocking {
+        val pendingCropPath = storage.saveCropBytes("pending_oldest.webp", ByteArray(80) { 1 })
+        val syncedCropPath = storage.saveCropBytes("synced_newer.webp", ByteArray(80) { 2 })
+        assertTrue(File(pendingCropPath).setLastModified(1_000_000L))
+        assertTrue(File(syncedCropPath).setLastModified(2_000_000L))
+
+        val key = "019ab500-0006-7000-8000-000000000006"
+        repository.saveInspection(
+            InspectionRecord(
+                id = key,
+                clientIdempotencyKey = key,
+                orgId = "org-edgemesh-ind",
+                deviceId = "edge-test-01",
+                modelVersion = "v1.0.0",
+                domainPack = DomainPack.LOGISTICS,
+                routingDecision = RoutingDecision.CLOUD_ESCALATED,
+                topConfidence = 0.50f,
+                detections = emptyList(),
+                cropRegion = null,
+                cropLocalPath = pendingCropPath,
+                capturedAtEpochMs = 1_796_199_999_000L,
+                deviceSequenceNum = 1L,
+                syncStatus = SyncStatus.PENDING_ESCALATION,
+            ),
+        )
+
+        val failingTransport = object : SyncTransport {
+            override suspend fun syncInspection(
+                record: InspectionRecord,
+                outboxItem: SyncOutboxEntity,
+            ): SyncTransportResult = error("Offline")
+        }
+
+        val engine = OutboxSyncEngine(
+            dao = dao,
+            fileStorage = storage,
+            transport = failingTransport,
+            clock = fixedClock,
+            maxCropCacheBytes = 100L,
+        )
+        val summary = engine.syncPending()
+
+        assertEquals(1, summary.failed)
+        assertEquals(1, summary.evictedCropFiles)
+        assertTrue(File(pendingCropPath).exists(), "Unsynced outbox crop must be protected from LRU eviction")
+        assertFalse(File(syncedCropPath).exists(), "Orphaned/synced crop should be evicted first")
     }
 }
 

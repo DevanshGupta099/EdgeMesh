@@ -2,8 +2,10 @@ package com.edgemesh.app.data.ota
 
 import com.edgemesh.app.core.platform.LocalFileStorage
 import com.edgemesh.app.core.platform.VisionEngine
+import com.edgemesh.app.data.local.BundledModelCatalog
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.data.remote.CheckModelUpdateRequest
 import com.edgemesh.app.data.remote.EdgeMeshApiClient
 import com.edgemesh.app.data.remote.GatewayConfigStore
@@ -46,8 +48,8 @@ class OtaModelManager(
     private val apiClient: EdgeMeshApiClient,
     private val gatewayConfigStore: GatewayConfigStore,
     private val appPreferences: AppPreferences? = null,
-    private val orgId: String = "org-edgemesh-ind",
-    private val deviceId: String = "em-field-0001",
+    private val orgId: String = AppPreferencesSnapshot.DEFAULT_ORG_ID,
+    private val deviceId: String = AppPreferencesSnapshot.DEFAULT_DEVICE_ID,
 ) {
     private val _status = MutableStateFlow(OtaStatusSnapshot())
     val status: StateFlow<OtaStatusSnapshot> = _status.asStateFlow()
@@ -130,18 +132,25 @@ class OtaModelManager(
 
     suspend fun rollbackActiveModel(pack: DomainPack): OtaStatusSnapshot = otaMutex.withLock {
         try {
+            val discardedLocalPath = repository.getModelForPack(pack)?.localFilePath
             val restored = repository.rollbackModel(pack)
                 ?: return@withLock emitStatus(
                     state = OtaState.ERROR,
                     message = "No previous model artifact stored for ${pack.displayName} rollback.",
                 )
-            val restoredPath = restored.localFilePath ?: DEFAULT_BUNDLED_ASSET_URI
+            val restoredPath = restored.localFilePath ?: BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI
             val activeModel = repository.observeActiveModel().first()
             if (activeModel.domainPack == pack) {
                 visionEngine.loadModel(
                     manifest = restored,
                     modelPath = restoredPath,
                 )
+            }
+            if (!discardedLocalPath.isNullOrBlank() &&
+                !discardedLocalPath.startsWith(ASSET_PREFIX) &&
+                discardedLocalPath != restoredPath
+            ) {
+                runCatching { fileStorage.deleteFile(discardedLocalPath) }
             }
             emitStatus(
                 state = OtaState.ROLLED_BACK,
@@ -364,6 +373,5 @@ class OtaModelManager(
 
     private companion object {
         const val ASSET_PREFIX = "asset://"
-        const val DEFAULT_BUNDLED_ASSET_URI = "asset://models/edgemesh_detector_int8.tflite"
     }
 }

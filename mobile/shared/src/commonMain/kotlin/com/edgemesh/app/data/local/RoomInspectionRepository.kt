@@ -38,44 +38,13 @@ class RoomInspectionRepository(
     private val seedMutex = Mutex()
     private var seeded = false
 
-    private val defaultModelManifests: List<ModelManifestEntity> = listOf(
-        ModelManifestEntity(
-            id = "logistics-v1.0.0-int8",
-            domainPack = DomainPack.LOGISTICS.name,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 4_563_519L,
-            sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
-            downloadUrl = "https://ota.edgemesh.io/models/logistics/v1.0.0/logistics-int8.tflite",
-            canaryCohortPercent = 100,
-            isActive = true,
-            localFilePath = "asset://models/edgemesh_detector_int8.tflite",
-        ),
-        ModelManifestEntity(
-            id = "safety-v1.0.0-int8",
-            domainPack = DomainPack.SAFETY.name,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 18_432_000L,
-            sha256Hash = "7c12d84f6b0e91a53c2f8d4e7a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6071",
-            downloadUrl = "https://ota.edgemesh.io/models/safety/v1.0.0/safety-int8.tflite",
-            canaryCohortPercent = 25,
-            isActive = false,
-            localFilePath = null,
-        ),
-        ModelManifestEntity(
-            id = "facility-v1.0.0-int8",
-            domainPack = DomainPack.FACILITY.name,
-            semver = "v1.0.0",
-            quantizationType = "INT8",
-            fileSizeBytes = 16_105_472L,
-            sha256Hash = "e91b04a7c5f32d6814b9e0a2c7f5d38192a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
-            downloadUrl = "https://ota.edgemesh.io/models/facility/v1.0.0/facility-int8.tflite",
-            canaryCohortPercent = 10,
-            isActive = false,
-            localFilePath = null,
-        ),
-    )
+    private val defaultModelManifests: List<ModelManifestEntity> =
+        BundledModelCatalog.defaultManifests.map { manifest ->
+            manifest.toEntity(
+                isActive = manifest.domainPack == DomainPack.LOGISTICS,
+                localFilePath = manifest.localFilePath,
+            )
+        }
 
     private suspend fun ensureModelsSeeded() {
         if (seeded) return
@@ -85,10 +54,10 @@ class RoomInspectionRepository(
                     dao.insertModelsIgnore(defaultModelManifests)
                 } else {
                     dao.upgradeBundledModelMetadataIfMissing(
-                        id = "logistics-v1.0.0-int8",
-                        fileSizeBytes = 4_563_519L,
-                        sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
-                        localFilePath = "asset://models/edgemesh_detector_int8.tflite",
+                        id = BundledModelCatalog.DEFAULT_BUNDLED_MODEL_ID,
+                        fileSizeBytes = BundledModelCatalog.DEFAULT_BUNDLED_MODEL_SIZE_BYTES,
+                        sha256Hash = BundledModelCatalog.DEFAULT_BUNDLED_MODEL_SHA256,
+                        localFilePath = BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI,
                     )
                 }
                 seeded = true
@@ -181,17 +150,38 @@ class RoomInspectionRepository(
         ensureModelsSeeded()
         val existing = dao.getModelByPack(manifest.domainPack.name)
         val shouldBeActive = existing?.isActive ?: false
+        val previousSnapshotJson = existing?.toDomain()
+            ?.copy(previousLocalFilePath = null, previousManifestJson = null)
+            ?.let { snapshot -> json.encodeToString(snapshot) }
         dao.applyOtaModelUpdate(
             manifest.toEntity(
                 isActive = shouldBeActive,
                 localFilePath = newLocalFilePath,
                 previousLocalFilePath = previousLocalFilePath,
+                previousManifestJson = previousSnapshotJson,
             ),
         )
     }
 
     override suspend fun rollbackModel(pack: DomainPack): ModelManifest? {
         ensureModelsSeeded()
+        val current = dao.getModelByPack(pack.name) ?: return null
+        val snapshotRaw = current.previousManifestJson
+        if (!snapshotRaw.isNullOrBlank()) {
+            val restored = runCatching { json.decodeFromString<ModelManifest>(snapshotRaw) }.getOrNull()
+            if (restored != null) {
+                val restoredPath = restored.localFilePath ?: current.previousLocalFilePath
+                dao.applyOtaModelUpdate(
+                    restored.toEntity(
+                        isActive = current.isActive,
+                        localFilePath = restoredPath,
+                        previousLocalFilePath = null,
+                        previousManifestJson = null,
+                    ),
+                )
+                return dao.getModelByPack(pack.name)?.toDomain()
+            }
+        }
         val updatedRows = dao.rollbackModelPath(pack.name)
         if (updatedRows <= 0) return null
         return dao.getModelByPack(pack.name)?.toDomain()

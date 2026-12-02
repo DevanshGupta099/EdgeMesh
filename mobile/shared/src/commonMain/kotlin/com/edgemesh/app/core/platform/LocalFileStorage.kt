@@ -18,6 +18,7 @@ interface LocalFileStorage {
     suspend fun enforceLruCapBytes(
         directory: String,
         maxBytes: Long = DEFAULT_LRU_CACHE_CAP_BYTES,
+        protectedPaths: Set<String> = emptySet(),
     ): Int
 
     companion object {

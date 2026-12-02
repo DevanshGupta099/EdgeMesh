@@ -10,6 +10,7 @@ import com.edgemesh.app.domain.model.InspectionRecord
 import com.edgemesh.app.domain.model.NormalizedRect
 import com.edgemesh.app.domain.model.RoutingDecision
 import com.edgemesh.app.domain.model.SyncStatus
+import com.edgemesh.app.feature.auth.AuthViewModel
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -21,6 +22,8 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RemoteSyncTransportTest {
@@ -221,6 +224,48 @@ class RemoteSyncTransportTest {
         assertEquals(1, loopbackCalls)
         assertEquals(1, remoteCalls)
     }
+
+    @Test
+    fun downloadModelBytesDoesNotLeakBearerTokenToPrefixSpoofedHostOrSendSandboxToken() = runBlocking {
+        val observedAuthHeaders = mutableListOf<String?>()
+        val mockEngine = MockEngine { request ->
+            observedAuthHeaders += request.headers[HttpHeaders.Authorization]
+            respond(
+                content = byteArrayOf(1, 2, 3, 4),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.OctetStream.toString()),
+            )
+        }
+
+        val liveStore = GatewayConfigStore(
+            GatewayConfig(
+                mode = TransportMode.LIVE_GATEWAY,
+                baseUrl = "https://api.edgemesh.io",
+                authToken = "real-jwt-token",
+            ),
+        )
+        val apiClient = EdgeMeshApiClient(gatewayConfigStore = liveStore, engine = mockEngine)
+
+        // Same origin -> sends Bearer header
+        apiClient.downloadModelBytes("https://api.edgemesh.io/models/v1.tflite")
+        // Prefix-spoofed lookalike host -> MUST NOT send Bearer header
+        apiClient.downloadModelBytes("https://api.edgemesh.io.evil.com/models/v1.tflite")
+
+        // Sandbox session token -> MUST NOT be sent even to same origin
+        liveStore.setAuthToken("${AuthViewModel.SANDBOX_SESSION_PREFIX}019ab600-0000-7000-8000-000000000001")
+        apiClient.downloadModelBytes("https://api.edgemesh.io/models/v1.tflite")
+
+        // Non-local cleartext HTTP -> rejected before network call
+        assertFailsWith<IllegalArgumentException> {
+            apiClient.downloadModelBytes("http://cdn.edgemesh.io/models/v1.tflite")
+        }
+
+        assertEquals(3, observedAuthHeaders.size)
+        assertEquals("Bearer real-jwt-token", observedAuthHeaders[0])
+        assertNull(observedAuthHeaders[1])
+        assertNull(observedAuthHeaders[2])
+        apiClient.close()
+    }
 }
 
 private class FakeCropFileStorage(
@@ -232,5 +277,9 @@ private class FakeCropFileStorage(
     override suspend fun readBytes(path: String): ByteArray? = files[path]
     override suspend fun deleteFile(path: String): Boolean = true
     override suspend fun computeSha256Hex(path: String): String = ""
-    override suspend fun enforceLruCapBytes(directory: String, maxBytes: Long): Int = 0
+    override suspend fun enforceLruCapBytes(
+        directory: String,
+        maxBytes: Long,
+        protectedPaths: Set<String>,
+    ): Int = 0
 }

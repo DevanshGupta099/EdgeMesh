@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.edgemesh.app.core.platform.AndroidContextHolder
 import com.edgemesh.app.data.remote.GatewayConfig
 import com.edgemesh.app.data.remote.TransportMode
+import com.edgemesh.app.domain.model.HardwareDelegate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,10 @@ class AndroidAppPreferences(
         val mode = TransportMode.entries.firstOrNull { it.name == modeName }
             ?: TransportMode.SANDBOX_LOOPBACK
 
+        val delegateName = prefs.getString(KEY_PREFERRED_DELEGATE, HardwareDelegate.NPU.name)
+        val delegate = HardwareDelegate.entries.firstOrNull { it.name == delegateName }
+            ?: HardwareDelegate.NPU
+
         val initialSnapshot = AppPreferencesSnapshot(
             isAuthenticated = prefs.getBoolean(KEY_IS_AUTHENTICATED, false),
             userEmail = prefs.getString(KEY_USER_EMAIL, null),
@@ -44,6 +49,7 @@ class AndroidAppPreferences(
             gatewayMode = mode,
             gatewayBaseUrl = prefs.getString(KEY_GATEWAY_URL, null)?.takeIf { it.isNotBlank() }
                 ?: GatewayConfig.DEFAULT_GATEWAY_URL,
+            preferredDelegate = delegate,
         )
         _state = MutableStateFlow(initialSnapshot)
     }
@@ -118,6 +124,11 @@ class AndroidAppPreferences(
         _state.update { it.copy(authToken = cleanToken) }
     }
 
+    override fun setPreferredDelegate(delegate: HardwareDelegate) {
+        prefs.edit().putString(KEY_PREFERRED_DELEGATE, delegate.name).apply()
+        _state.update { it.copy(preferredDelegate = delegate) }
+    }
+
     private companion object {
         const val PREFS_NAME = "edgemesh_preferences"
         const val KEY_IS_AUTHENTICATED = "is_authenticated"
@@ -128,6 +139,7 @@ class AndroidAppPreferences(
         const val KEY_AUTH_TOKEN = "auth_token"
         const val KEY_GATEWAY_MODE = "gateway_mode"
         const val KEY_GATEWAY_URL = "gateway_base_url"
+        const val KEY_PREFERRED_DELEGATE = "preferred_delegate"
     }
 }
 

@@ -16,7 +16,7 @@ import kotlinx.coroutines.IO
         SyncOutboxEntity::class,
         ModelManifestEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @ConstructedBy(EdgeMeshDatabaseConstructor::class)
@@ -38,10 +38,19 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(connection: SQLiteConnection) {
+        sqliteExec(
+            connection = connection,
+            sql = "ALTER TABLE model_manifests ADD COLUMN previousManifestJson TEXT",
+        )
+    }
+}
+
 fun buildEdgeMeshDatabase(
     builder: RoomDatabase.Builder<EdgeMeshDatabase>,
 ): EdgeMeshDatabase = builder
-    .addMigrations(MIGRATION_1_2)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
     .setDriver(BundledSQLiteDriver())
     .setQueryCoroutineContext(Dispatchers.IO)
     .build()

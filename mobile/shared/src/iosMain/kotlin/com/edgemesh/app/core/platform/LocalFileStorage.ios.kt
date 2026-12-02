@@ -22,6 +22,7 @@ import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.writeToFile
 import platform.posix.memcpy
+import platform.posix.rename
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosLocalFileStorage : LocalFileStorage {
@@ -93,15 +94,18 @@ class IosLocalFileStorage : LocalFileStorage {
         )
         val safeName = finalFileName.substringAfterLast('/').ifBlank { "model.tflite" }
         val targetPath = "$modelsDir/$safeName"
-        if (fileManager.fileExistsAtPath(targetPath)) {
-            fileManager.removeItemAtPath(targetPath, error = null)
+        // POSIX rename() atomically replaces an existing file on the same filesystem without a gap.
+        if (rename(resolvedTemp, targetPath) != 0) {
+            if (fileManager.fileExistsAtPath(targetPath)) {
+                fileManager.removeItemAtPath(targetPath, error = null)
+            }
+            val moved = fileManager.moveItemAtPath(
+                srcPath = resolvedTemp,
+                toPath = targetPath,
+                error = null,
+            )
+            check(moved) { "Failed to move staged OTA model from $resolvedTemp to $targetPath" }
         }
-        val moved = fileManager.moveItemAtPath(
-            srcPath = resolvedTemp,
-            toPath = targetPath,
-            error = null,
-        )
-        check(moved) { "Failed to move staged OTA model from $resolvedTemp to $targetPath" }
         targetPath
     }
 
@@ -163,22 +167,34 @@ class IosLocalFileStorage : LocalFileStorage {
             }
         }
 
-    override suspend fun enforceLruCapBytes(directory: String, maxBytes: Long): Int =
+    override suspend fun enforceLruCapBytes(
+        directory: String,
+        maxBytes: Long,
+        protectedPaths: Set<String>,
+    ): Int =
         withContext(Dispatchers.IO) {
             val dir = resolvePath(directory)
             val entries = fileManager.contentsOfDirectoryAtPath(dir, error = null)
                 ?.filterIsInstance<String>()
                 ?: return@withContext 0
 
+            val normalizedProtected = protectedPaths
+                .asSequence()
+                .filter { it.isNotBlank() }
+                .map { resolvePath(it) }
+                .toSet()
+
             data class FileMeta(val path: String, val size: Long, val modifiedSec: Double)
 
-            val metas = entries.mapNotNull { name ->
-                val fullPath = "$dir/$name"
-                val attrs = fileManager.attributesOfItemAtPath(fullPath, error = null) ?: return@mapNotNull null
-                val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
-                val modified = (attrs[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
-                FileMeta(fullPath, size, modified)
-            }
+            val metas = entries
+                .filterNot { it.endsWith(".tmp") }
+                .mapNotNull { name ->
+                    val fullPath = "$dir/$name"
+                    val attrs = fileManager.attributesOfItemAtPath(fullPath, error = null) ?: return@mapNotNull null
+                    val size = (attrs[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+                    val modified = (attrs[NSFileModificationDate] as? NSDate)?.timeIntervalSince1970 ?: 0.0
+                    FileMeta(fullPath, size, modified)
+                }
 
             var totalBytes = metas.sumOf { it.size }
             if (totalBytes <= maxBytes) return@withContext 0
@@ -186,6 +202,7 @@ class IosLocalFileStorage : LocalFileStorage {
             var evicted = 0
             for (candidate in metas.sortedBy { it.modifiedSec }) {
                 if (totalBytes <= maxBytes) break
+                if (candidate.path in normalizedProtected) continue
                 if (fileManager.removeItemAtPath(candidate.path, error = null)) {
                     totalBytes -= candidate.size
                     evicted += 1

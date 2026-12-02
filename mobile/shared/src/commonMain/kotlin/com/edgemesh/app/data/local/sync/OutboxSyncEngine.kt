@@ -8,6 +8,7 @@ import com.edgemesh.app.data.local.db.EdgeMeshDatabase
 import com.edgemesh.app.data.local.db.InspectionDao
 import com.edgemesh.app.data.local.db.toDomain
 import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.data.remote.EdgeMeshApiClient
 import com.edgemesh.app.data.remote.GatewayConfigStore
 import com.edgemesh.app.data.remote.IngestTelemetryBatchRequest
@@ -120,16 +121,22 @@ class OutboxSyncEngine(
                 }
             }
 
-            if (synced > 0 &&
+            if ((synced > 0 || items.isEmpty()) &&
                 apiClient != null &&
                 gatewayConfigStore?.config?.value?.mode == TransportMode.LIVE_GATEWAY
             ) {
                 ingestLiveTelemetrySnapshot()
             }
 
+            // Never evict crop files still waiting in sync_outbox for cloud upload.
+            val protectedCropPaths = dao.getAllOutboxItems()
+                .mapNotNull { it.cropLocalPath?.takeIf { path -> path.isNotBlank() } }
+                .toSet()
+
             val evicted = fileStorage.enforceLruCapBytes(
                 directory = "crops",
                 maxBytes = maxCropCacheBytes,
+                protectedPaths = protectedCropPaths,
             )
 
             SyncRunSummary(
@@ -148,8 +155,8 @@ class OutboxSyncEngine(
         runCatching {
             client.ingestTelemetryBatch(
                 IngestTelemetryBatchRequest(
-                    orgId = prefs?.orgId ?: "org-edgemesh-ind",
-                    deviceId = prefs?.deviceId ?: "em-field-0001",
+                    orgId = prefs?.orgId ?: AppPreferencesSnapshot.DEFAULT_ORG_ID,
+                    deviceId = prefs?.deviceId ?: AppPreferencesSnapshot.DEFAULT_DEVICE_ID,
                     samples = listOf(
                         WireTelemetrySample(
                             thermalState = telemetry.thermalState.name,

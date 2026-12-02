@@ -2,11 +2,11 @@ package com.edgemesh.app.core.platform
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.util.Log
+import com.edgemesh.app.data.local.BundledModelCatalog
 import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.ModelManifest
@@ -565,7 +565,7 @@ class AndroidLiteRtVisionEngine(
             bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frameBytes))
             return bitmap
         }
-        return BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+        return decodeOrientedBitmap(frameBytes)
     }
 
     private fun runInferenceLocked(): RawDetectionTensors {
@@ -726,9 +726,9 @@ class AndroidLiteRtVisionEngine(
     companion object {
         private const val TAG = "EdgeMeshLiteRT"
         private const val ASSET_PREFIX = "asset://"
-        const val DEFAULT_BUNDLED_ASSET_URI = "asset://models/edgemesh_detector_int8.tflite"
+        const val DEFAULT_BUNDLED_ASSET_URI = BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI
         private const val LABELS_ASSET_NAME = "models/labels.txt"
-        private const val DEFAULT_BUNDLED_MODEL_SIZE = 4_563_519L
+        private const val DEFAULT_BUNDLED_MODEL_SIZE = BundledModelCatalog.DEFAULT_BUNDLED_MODEL_SIZE_BYTES
         private const val DEFAULT_MIN_CONFIDENCE = 0.15f
         private val RESIZE_PAINT = Paint(Paint.FILTER_BITMAP_FLAG)
     }

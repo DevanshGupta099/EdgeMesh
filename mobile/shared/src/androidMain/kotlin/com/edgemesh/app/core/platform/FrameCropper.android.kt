@@ -1,7 +1,6 @@
 package com.edgemesh.app.core.platform
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.Build
 import com.edgemesh.app.domain.model.NormalizedRect
 import java.io.ByteArrayOutputStream
@@ -77,7 +76,7 @@ class AndroidFrameCropper : FrameCropper {
                 copyPixelsFromBuffer(ByteBuffer.wrap(frameBytes))
             }
         }
-        return BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+        return decodeOrientedBitmap(frameBytes)
     }
 }
 

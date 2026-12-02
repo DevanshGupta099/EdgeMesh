@@ -29,7 +29,7 @@ import com.edgemesh.app.domain.model.ModelManifest
  * Process-scoped dependency graph shared between Compose UI and background workers.
  */
 object EdgeMeshServices {
-    const val DEFAULT_BUNDLED_MODEL_URI: String = "asset://models/edgemesh_detector_int8.tflite"
+    const val DEFAULT_BUNDLED_MODEL_URI: String = BundledModelCatalog.DEFAULT_BUNDLED_ASSET_URI
 
     val appPreferences: AppPreferences by lazy { createPlatformAppPreferences() }
     val clock: ClockProvider by lazy { createPlatformClock() }
