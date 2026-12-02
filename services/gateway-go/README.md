@@ -76,6 +76,6 @@ curl -s -X POST http://localhost:8080/edgemesh.v1.ControlPlaneService/SignIn ^
   -d "{\"email\":\"admin@edgemesh.local\",\"password\":\"edgemesh-dev-admin\"}"
 ```
 
-> **Mobile `protojson` `int64` Note:** Standard ConnectRPC `protojson` encodes Protobuf `int64` fields (such as `ModelManifest.file_size_bytes`) as JSON strings (e.g. `"4563519"`). Ensure mobile DTO decoders handle string-encoded 64-bit integers before running live Android OTA checks.
+> **Mobile `protojson` `int64` Compatibility:** Standard ConnectRPC `protojson` encodes Protobuf `int64` fields (such as `ModelManifest.file_size_bytes`) as JSON strings (e.g. `"4563519"`) and omits proto3 zero-value fields (`false`, `0`). The KMP mobile client handles both via `ProtoInt64Serializer` and proto3-safe defaults in `mobile/shared/src/commonMain/kotlin/com/edgemesh/app/data/remote/EdgeMeshWireDtos.kt`.
 
 See [../../docs/CONTRACT.md](../../docs/CONTRACT.md) and [../../docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).

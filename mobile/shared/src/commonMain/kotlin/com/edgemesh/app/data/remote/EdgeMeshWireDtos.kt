@@ -4,12 +4,46 @@ import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.InspectionRecord
 import com.edgemesh.app.domain.model.ModelManifest
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * ConnectRPC / Proto3 JSON (`protojson`) encodes 64-bit integers (`int64`) as JSON strings
+ * (e.g. `"4563519"`) to preserve precision in JavaScript, while accepting both numbers and
+ * strings on decode. This serializer accepts both representations seamlessly on KMP targets.
+ */
+object ProtoInt64Serializer : KSerializer<Long> {
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("com.edgemesh.app.data.remote.ProtoInt64", PrimitiveKind.LONG)
+
+    override fun serialize(encoder: Encoder, value: Long) {
+        encoder.encodeLong(value)
+    }
+
+    override fun deserialize(decoder: Decoder): Long {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: return decoder.decodeLong()
+        val primitive = jsonDecoder.decodeJsonElement().jsonPrimitive
+        return primitive.longOrNull
+            ?: primitive.content.trim().toLongOrNull()
+            ?: throw SerializationException("Expected int64 JSON number or string, got '${primitive.content}'")
+    }
+}
 
 @Serializable
 data class PresignedUploadDescriptor(
     val clientIdempotencyKey: String,
     val contentType: String = "image/webp",
+    @Serializable(with = ProtoInt64Serializer::class)
     val byteSize: Long,
 )
 
@@ -22,8 +56,8 @@ data class RequestPresignedUploadsRequest(
 
 @Serializable
 data class PresignedUploadTarget(
-    val clientIdempotencyKey: String,
-    val uploadUrl: String,
+    val clientIdempotencyKey: String = "",
+    val uploadUrl: String = "",
     val objectKey: String = "",
 )
 
@@ -55,7 +89,9 @@ data class WireInspectionItem(
     val topConfidence: Float,
     val detections: List<WireDetectionBox>,
     val cropObjectKey: String? = null,
+    @Serializable(with = ProtoInt64Serializer::class)
     val capturedAtEpochMs: Long,
+    @Serializable(with = ProtoInt64Serializer::class)
     val deviceSequenceNum: Long,
 )
 
@@ -68,8 +104,9 @@ data class SyncInspectionBatchRequest(
 
 @Serializable
 data class WireSyncAck(
-    val clientIdempotencyKey: String,
-    val accepted: Boolean = true,
+    val clientIdempotencyKey: String = "",
+    // Proto3 omits `false` booleans on the wire; default MUST be false so rejected acks are never treated as accepted.
+    val accepted: Boolean = false,
     val cloudRootCause: String? = null,
     val cloudSeverityScore: Float? = null,
     val errorMessage: String? = null,
@@ -91,14 +128,16 @@ data class CheckModelUpdateRequest(
 
 @Serializable
 data class WireModelManifest(
-    val id: String,
-    val domainPack: String,
-    val semver: String,
+    val id: String = "",
+    val domainPack: String = "LOGISTICS",
+    val semver: String = "",
     val quantizationType: String = "INT8",
-    val fileSizeBytes: Long,
-    val sha256Hash: String,
-    val downloadUrl: String,
-    val canaryCohortPercent: Int = 100,
+    @Serializable(with = ProtoInt64Serializer::class)
+    val fileSizeBytes: Long = 0L,
+    val sha256Hash: String = "",
+    val downloadUrl: String = "",
+    // Proto3 omits zero integers on the wire; default MUST be 0 so 0% staging rollouts are not misread as 100%.
+    val canaryCohortPercent: Int = 0,
 )
 
 @Serializable
@@ -114,6 +153,7 @@ data class WireTelemetrySample(
     val rollingFps: Float,
     val inferenceLatencyMs: Float,
     val heapUsedMb: Float,
+    @Serializable(with = ProtoInt64Serializer::class)
     val capturedAtEpochMs: Long,
 )
 

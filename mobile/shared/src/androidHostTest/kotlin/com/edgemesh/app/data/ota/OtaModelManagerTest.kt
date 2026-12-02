@@ -111,7 +111,7 @@ class OtaModelManagerTest {
                     "domainPack": "LOGISTICS",
                     "semver": "v1.1.0",
                     "quantizationType": "INT8",
-                    "fileSizeBytes": ${candidateBytes.size},
+                    "fileSizeBytes": "${candidateBytes.size}",
                     "sha256Hash": "$validSha",
                     "downloadUrl": "https://ota.edgemesh.test/logistics-v1.1.0.tflite",
                     "canaryCohortPercent": 100
@@ -157,7 +157,7 @@ class OtaModelManagerTest {
                     "domainPack": "LOGISTICS",
                     "semver": "v1.1.0",
                     "quantizationType": "INT8",
-                    "fileSizeBytes": ${candidateBytes.size},
+                    "fileSizeBytes": "${candidateBytes.size}",
                     "sha256Hash": "$validSha",
                     "downloadUrl": "https://ota.edgemesh.test/logistics-v1.1.0.tflite",
                     "canaryCohortPercent": 100
