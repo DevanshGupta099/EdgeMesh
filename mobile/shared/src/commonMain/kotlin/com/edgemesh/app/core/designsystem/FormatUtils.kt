@@ -24,6 +24,11 @@ fun formatFileSizeMb(bytes: Long): String {
     return "${formatFixed(mb, 1)} MB"
 }
 
+fun formatFileSizeKb(bytes: Long): String {
+    val kb = bytes.toDouble() / 1024.0
+    return "${formatFixed(kb, 1)} KB"
+}
+
 fun formatUtcTimestamp(epochMs: Long): String {
     val totalSeconds = epochMs / 1000L
     val secondsOfDay = ((totalSeconds % 86_400L) + 86_400L) % 86_400L

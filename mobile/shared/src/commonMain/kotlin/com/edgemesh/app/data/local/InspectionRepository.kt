@@ -36,5 +36,7 @@ interface InspectionRepository {
 
     suspend fun rollbackModel(pack: DomainPack): ModelManifest?
 
+    suspend fun deleteInspection(idempotencyKey: String)
+
     suspend fun clearAll()
 }

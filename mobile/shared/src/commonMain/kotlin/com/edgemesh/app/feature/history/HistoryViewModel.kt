@@ -1,19 +1,24 @@
 package com.edgemesh.app.feature.history
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.edgemesh.app.core.platform.LocalFileStorage
 import com.edgemesh.app.core.platform.SyncScheduler
+import com.edgemesh.app.core.platform.decodeImageBitmap
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.data.local.sync.OutboxSyncEngine
 import com.edgemesh.app.domain.model.InspectionRecord
 import com.edgemesh.app.domain.model.RoutingDecision
 import com.edgemesh.app.domain.model.SyncStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 enum class HistoryFilter(val label: String) {
@@ -30,17 +35,24 @@ data class EdgeEfficiencySummary(
     val cloudCallsSaved: Int = 0,
 )
 
+data class CropPreview(
+    val bitmap: ImageBitmap?,
+    val fileSizeBytes: Long,
+)
+
 data class HistoryUiState(
     val summary: EdgeEfficiencySummary = EdgeEfficiencySummary(),
     val selectedFilter: HistoryFilter = HistoryFilter.ALL,
     val records: List<InspectionRecord> = emptyList(),
     val selectedRecord: InspectionRecord? = null,
     val pendingOutboxCount: Int = 0,
+    val failedCount: Int = 0,
     val isSyncing: Boolean = false,
 )
 
 class HistoryViewModel(
-    repository: InspectionRepository,
+    private val repository: InspectionRepository,
+    private val fileStorage: LocalFileStorage? = null,
     private val outboxSyncEngine: OutboxSyncEngine? = null,
     private val syncScheduler: SyncScheduler? = null,
 ) : ViewModel() {
@@ -59,6 +71,7 @@ class HistoryViewModel(
         val total = allRecords.size
         val localCount = allRecords.count { it.routingDecision == RoutingDecision.LOCAL_RESOLVED }
         val cloudCallsSaved = allRecords.count { it.routingDecision != RoutingDecision.CLOUD_ESCALATED }
+        val failedCount = allRecords.count { it.syncStatus == SyncStatus.FAILED }
         val pendingCount = allRecords.count {
             it.syncStatus == SyncStatus.PENDING_LOCAL ||
                 it.syncStatus == SyncStatus.PENDING_ESCALATION ||
@@ -81,7 +94,6 @@ class HistoryViewModel(
 
         val refreshedDetail = detailRecord?.let { currentDetail ->
             allRecords.firstOrNull { it.clientIdempotencyKey == currentDetail.clientIdempotencyKey }
-                ?: currentDetail
         }
 
         HistoryUiState(
@@ -95,6 +107,7 @@ class HistoryViewModel(
             records = filtered,
             selectedRecord = refreshedDetail,
             pendingOutboxCount = outboxCount,
+            failedCount = failedCount,
             isSyncing = syncing,
         )
     }.stateIn(
@@ -116,12 +129,44 @@ class HistoryViewModel(
     }
 
     fun syncNow() {
+        triggerSync(ignoreRetryBackoff = true)
+    }
+
+    fun retryFailed() {
+        triggerSync(ignoreRetryBackoff = true)
+    }
+
+    fun deleteInspection(record: InspectionRecord) {
+        selectedRecord.value = null
+        viewModelScope.launch {
+            repository.deleteInspection(record.clientIdempotencyKey)
+            record.cropLocalPath?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { fileStorage?.deleteFile(path) }
+            }
+        }
+    }
+
+    suspend fun loadCropPreview(path: String?): CropPreview? {
+        val cleanPath = path?.takeIf { it.isNotBlank() } ?: return null
+        val storage = fileStorage ?: return null
+        val bytes = runCatching { storage.readBytes(cleanPath) }.getOrNull() ?: return null
+        if (bytes.isEmpty()) return null
+        val bitmap = withContext(Dispatchers.Default) {
+            decodeImageBitmap(bytes)
+        }
+        return CropPreview(
+            bitmap = bitmap,
+            fileSizeBytes = bytes.size.toLong(),
+        )
+    }
+
+    private fun triggerSync(ignoreRetryBackoff: Boolean) {
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
             try {
                 if (outboxSyncEngine != null) {
-                    outboxSyncEngine.syncPending(ignoreRetryBackoff = true)
+                    outboxSyncEngine.syncPending(ignoreRetryBackoff = ignoreRetryBackoff)
                 } else {
                     syncScheduler?.enqueueImmediateSync()
                 }

@@ -14,6 +14,8 @@ import com.edgemesh.app.core.platform.createPlatformTelemetryProvider
 import com.edgemesh.app.core.platform.createPlatformVisionEngine
 import com.edgemesh.app.data.local.db.EdgeMeshDatabase
 import com.edgemesh.app.data.local.db.createEdgeMeshDatabase
+import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.local.prefs.createPlatformAppPreferences
 import com.edgemesh.app.data.local.sync.LoopbackSyncTransport
 import com.edgemesh.app.data.local.sync.OutboxSyncEngine
 import com.edgemesh.app.data.ota.OtaModelManager
@@ -29,11 +31,14 @@ import com.edgemesh.app.domain.model.ModelManifest
 object EdgeMeshServices {
     const val DEFAULT_BUNDLED_MODEL_URI: String = "asset://models/edgemesh_detector_int8.tflite"
 
+    val appPreferences: AppPreferences by lazy { createPlatformAppPreferences() }
     val clock: ClockProvider by lazy { createPlatformClock() }
     val database: EdgeMeshDatabase by lazy { createEdgeMeshDatabase() }
     val fileStorage: LocalFileStorage by lazy { createPlatformFileStorage() }
     val repository: RoomInspectionRepository by lazy { RoomInspectionRepository(database = database) }
-    val gatewayConfigStore: GatewayConfigStore by lazy { GatewayConfigStore() }
+    val gatewayConfigStore: GatewayConfigStore by lazy {
+        GatewayConfigStore(appPreferences = appPreferences)
+    }
     val apiClient: EdgeMeshApiClient by lazy {
         EdgeMeshApiClient(gatewayConfigStore = gatewayConfigStore)
     }
@@ -51,19 +56,23 @@ object EdgeMeshServices {
             remoteTransport = remoteSyncTransport,
         )
     }
+    val syncScheduler: SyncScheduler by lazy { createPlatformSyncScheduler() }
+    val visionEngine: VisionEngine by lazy { createPlatformVisionEngine() }
+    val frameCropper: FrameCropper by lazy { createPlatformFrameCropper() }
+    val telemetryProvider: TelemetryProvider by lazy {
+        createPlatformTelemetryProvider(visionEngine = visionEngine)
+    }
     val outboxSyncEngine: OutboxSyncEngine by lazy {
         OutboxSyncEngine(
             database = database,
             fileStorage = fileStorage,
             transport = switchableSyncTransport,
             clock = clock,
+            apiClient = apiClient,
+            gatewayConfigStore = gatewayConfigStore,
+            telemetryProvider = telemetryProvider,
+            appPreferences = appPreferences,
         )
-    }
-    val syncScheduler: SyncScheduler by lazy { createPlatformSyncScheduler() }
-    val visionEngine: VisionEngine by lazy { createPlatformVisionEngine() }
-    val frameCropper: FrameCropper by lazy { createPlatformFrameCropper() }
-    val telemetryProvider: TelemetryProvider by lazy {
-        createPlatformTelemetryProvider(visionEngine = visionEngine)
     }
     val otaModelManager: OtaModelManager by lazy {
         OtaModelManager(
@@ -72,6 +81,7 @@ object EdgeMeshServices {
             visionEngine = visionEngine,
             apiClient = apiClient,
             gatewayConfigStore = gatewayConfigStore,
+            appPreferences = appPreferences,
         )
     }
 

@@ -9,7 +9,10 @@ import com.edgemesh.app.core.platform.SyncScheduler
 import com.edgemesh.app.core.platform.TelemetryProvider
 import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.core.platform.createPlatformClock
+import com.edgemesh.app.core.platform.decodeImageBitmap
 import com.edgemesh.app.data.local.InspectionRepository
+import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
@@ -43,6 +46,7 @@ class ScannerViewModel(
     val visionEngine: VisionEngine? = null,
     private val frameCropper: FrameCropper? = null,
     private val telemetryProvider: TelemetryProvider? = null,
+    private val appPreferences: AppPreferences? = null,
     private val resolveModelPath: (ModelManifest) -> String = {
         it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
     },
@@ -116,7 +120,7 @@ class ScannerViewModel(
             repository.observeActiveModel().collect { manifest ->
                 latestActiveManifest = manifest
                 _uiState.update { state ->
-                    if (state.mode == ScannerMode.SIM) {
+                    if (state.mode == ScannerMode.SIM && !state.isInspectingPhoto) {
                         val updatedDetections = buildSimulatedDetections(
                             pack = manifest.domainPack,
                             scenario = state.scenario,
@@ -145,14 +149,14 @@ class ScannerViewModel(
             viewModelScope.launch {
                 telemetryProvider.observeTelemetry().collect { snapshot ->
                     val currentState = _uiState.value
-                    if (currentState.mode != ScannerMode.LIVE) return@collect
+                    if (currentState.mode != ScannerMode.LIVE || currentState.isInspectingPhoto) return@collect
 
                     val newPolicy = thermalGovernor.policyFor(snapshot.thermalState)
                     val fallbackChanged =
                         currentState.throttlePolicy.preferredDelegateFallback != newPolicy.preferredDelegateFallback
 
                     _uiState.update { state ->
-                        if (state.mode != ScannerMode.LIVE) return@update state
+                        if (state.mode != ScannerMode.LIVE || state.isInspectingPhoto) return@update state
                         state.copy(
                             thermalState = snapshot.thermalState,
                             throttlePolicy = newPolicy,
@@ -175,7 +179,8 @@ class ScannerViewModel(
             viewModelScope.launch {
                 while (isActive) {
                     delay(700.milliseconds)
-                    if (_uiState.value.mode == ScannerMode.SIM) {
+                    val cur = _uiState.value
+                    if (cur.mode == ScannerMode.SIM && !cur.isInspectingPhoto) {
                         stepSimulatedFrame()
                     }
                 }
@@ -206,7 +211,7 @@ class ScannerViewModel(
 
     fun setScannerMode(mode: ScannerMode) {
         if (mode == ScannerMode.LIVE && visionEngine == null) return
-        if (_uiState.value.mode == mode) return
+        if (_uiState.value.mode == mode && !_uiState.value.isInspectingPhoto) return
 
         if (mode == ScannerMode.LIVE) {
             latestLiveFrame = null
@@ -214,6 +219,9 @@ class ScannerViewModel(
                 val emptyRouting = router.route(emptyList(), forceEscalate = state.forceEscalate)
                 state.copy(
                     mode = ScannerMode.LIVE,
+                    inspectedPhotoBitmap = null,
+                    frameWidth = 0,
+                    frameHeight = 0,
                     isLiveModelReady = visionEngine?.isModelLoaded == true,
                     activeDelegate = visionEngine?.activeDelegate ?: state.activeDelegate,
                     detections = emptyList(),
@@ -226,12 +234,17 @@ class ScannerViewModel(
                 }
             }
         } else {
+            latestLiveFrame = null
             _uiState.update { state ->
                 val policy = thermalGovernor.policyFor(state.thermalState)
                 val delegate = policy.preferredDelegateFallback.first()
                 val detections = buildSimulatedDetections(state.activePack, state.scenario, frameTick)
                 state.copy(
                     mode = ScannerMode.SIM,
+                    inspectedPhotoBitmap = null,
+                    frameWidth = 0,
+                    frameHeight = 0,
+                    torchEnabled = false,
                     throttlePolicy = policy,
                     activeDelegate = delegate,
                     detections = detections,
@@ -255,20 +268,23 @@ class ScannerViewModel(
         frameWidth: Int,
         frameHeight: Int,
     ) {
-        if (_uiState.value.mode != ScannerMode.LIVE) return
+        val current = _uiState.value
+        if (current.mode != ScannerMode.LIVE || current.isInspectingPhoto) return
         latestLiveFrame = CapturedLiveFrame(
             bytes = uprightRgbaBytes,
             width = frameWidth,
             height = frameHeight,
         )
         _uiState.update { state ->
-            if (state.mode != ScannerMode.LIVE) return@update state
+            if (state.mode != ScannerMode.LIVE || state.isInspectingPhoto) return@update state
             val routing = router.route(detections, forceEscalate = state.forceEscalate)
             val engineFps = visionEngine?.rollingFps?.takeIf { it > 0f } ?: state.telemetry.fps
             state.copy(
                 isLiveModelReady = true,
                 activeDelegate = activeDelegate,
                 detections = detections,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
                 routingResult = routing,
                 telemetry = state.telemetry.copy(
                     inferenceLatencyMs = inferenceMs,
@@ -278,6 +294,141 @@ class ScannerViewModel(
                 ),
             )
         }
+    }
+
+    fun inspectPhoto(photoBytes: ByteArray) {
+        val engine = visionEngine ?: return
+        if (photoBytes.isEmpty() || _uiState.value.isAnalyzingPhoto) return
+
+        _uiState.update { it.copy(isAnalyzingPhoto = true, torchEnabled = false) }
+        viewModelScope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.Default) {
+                    decodeImageBitmap(photoBytes)
+                }
+                if (bitmap == null) {
+                    _uiState.update { it.copy(isAnalyzingPhoto = false) }
+                    return@launch
+                }
+
+                if (!engine.isModelLoaded) {
+                    val manifest = latestActiveManifest ?: ModelManifest(
+                        id = "logistics-v1.0.0-int8",
+                        domainPack = _uiState.value.activePack,
+                        semver = _uiState.value.activeModelVersion,
+                        quantizationType = "INT8",
+                        fileSizeBytes = 4_563_519L,
+                        sha256Hash = "",
+                        downloadUrl = "",
+                        canaryCohortPercent = 100,
+                        localFilePath = "asset://models/edgemesh_detector_int8.tflite",
+                    )
+                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
+                }
+
+                val result = engine.analyzeFrameTimed(
+                    frameBytes = photoBytes,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                    rotationDegrees = 0,
+                )
+
+                latestLiveFrame = CapturedLiveFrame(
+                    bytes = photoBytes,
+                    width = bitmap.width,
+                    height = bitmap.height,
+                )
+
+                _uiState.update { state ->
+                    val routing = router.route(result.detections, forceEscalate = state.forceEscalate)
+                    state.copy(
+                        inspectedPhotoBitmap = bitmap,
+                        frameWidth = bitmap.width,
+                        frameHeight = bitmap.height,
+                        detections = result.detections,
+                        routingResult = routing,
+                        isLiveModelReady = engine.isModelLoaded,
+                        activeDelegate = result.activeDelegate,
+                        isAnalyzingPhoto = false,
+                        telemetry = state.telemetry.copy(
+                            inferenceLatencyMs = result.inferenceDurationMs,
+                            activeDelegate = result.activeDelegate,
+                            timestampEpochMs = clock.nowEpochMillis(),
+                        ),
+                    )
+                }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isAnalyzingPhoto = false) }
+            }
+        }
+    }
+
+    fun exitPhotoInspect() {
+        latestLiveFrame = null
+        _uiState.update { state ->
+            val detections = if (state.mode == ScannerMode.SIM) {
+                buildSimulatedDetections(state.activePack, state.scenario, frameTick)
+            } else {
+                emptyList()
+            }
+            state.copy(
+                inspectedPhotoBitmap = null,
+                frameWidth = 0,
+                frameHeight = 0,
+                detections = detections,
+                routingResult = router.route(detections, forceEscalate = state.forceEscalate),
+            )
+        }
+    }
+
+    fun toggleTorch() {
+        _uiState.update { state ->
+            if (!state.hasFlashUnit || state.useFrontCamera || state.mode != ScannerMode.LIVE) {
+                state
+            } else {
+                state.copy(torchEnabled = !state.torchEnabled)
+            }
+        }
+    }
+
+    fun toggleCameraLens() {
+        _uiState.update { state ->
+            if (!state.hasFrontCamera || state.mode != ScannerMode.LIVE) {
+                state
+            } else {
+                val nextFront = !state.useFrontCamera
+                state.copy(
+                    useFrontCamera = nextFront,
+                    torchEnabled = if (nextFront) false else state.torchEnabled,
+                )
+            }
+        }
+    }
+
+    fun onTorchAvailabilityChanged(available: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                hasFlashUnit = available,
+                torchEnabled = if (available) state.torchEnabled else false,
+            )
+        }
+    }
+
+    fun onFrontCameraAvailabilityChanged(available: Boolean) {
+        _uiState.update { state ->
+            state.copy(
+                hasFrontCamera = available,
+                useFrontCamera = if (available) state.useFrontCamera else false,
+            )
+        }
+    }
+
+    fun openLabSheet() {
+        _uiState.update { it.copy(isLabSheetOpen = true) }
+    }
+
+    fun closeLabSheet() {
+        _uiState.update { it.copy(isLabSheetOpen = false) }
     }
 
     fun selectDomainPack(pack: DomainPack) {
@@ -346,6 +497,8 @@ class ScannerViewModel(
         val nowMs = clock.nowEpochMillis()
         val liveFrameSnapshot = latestLiveFrame
         val modeSnapshot = current.mode
+        val isRealFrame = (modeSnapshot == ScannerMode.LIVE || current.isInspectingPhoto) && liveFrameSnapshot != null
+        val prefs = appPreferences?.snapshot()
 
         val syncStatus = when (routing.decision) {
             RoutingDecision.CLOUD_ESCALATED -> SyncStatus.PENDING_ESCALATION
@@ -357,17 +510,13 @@ class ScannerViewModel(
             }
         }
 
-        val initialExtension = if (modeSnapshot == ScannerMode.LIVE && liveFrameSnapshot != null) {
-            "webp"
-        } else {
-            "jpg"
-        }
+        val initialExtension = if (isRealFrame) "webp" else "jpg"
 
         val record = InspectionRecord(
             id = "insp-${nextSequence.toString().padStart(3, '0')}",
             clientIdempotencyKey = idempotencyKey,
-            orgId = "org-edgemesh-ind",
-            deviceId = "edge-handheld-04",
+            orgId = prefs?.orgId ?: AppPreferencesSnapshot.DEFAULT_ORG_ID,
+            deviceId = prefs?.deviceId ?: AppPreferencesSnapshot.DEFAULT_DEVICE_ID,
             modelVersion = current.activeModelVersion,
             domainPack = current.activePack,
             routingDecision = routing.decision,
@@ -384,10 +533,7 @@ class ScannerViewModel(
 
         viewModelScope.launch {
             val resolvedCropPath = if (routing.targetCropRegion != null && fileStorage != null) {
-                if (modeSnapshot == ScannerMode.LIVE &&
-                    frameCropper != null &&
-                    liveFrameSnapshot != null
-                ) {
+                if (isRealFrame && frameCropper != null && liveFrameSnapshot != null) {
                     val webpBytes = withContext(Dispatchers.Default) {
                         frameCropper.cropAndCompressWebp(
                             frameBytes = liveFrameSnapshot.bytes,
@@ -432,11 +578,7 @@ class ScannerViewModel(
             RoutingDecision.LOCAL_RESOLVED ->
                 "LOCAL_RESOLVED • ₹0 Cloud" to "Resolved on-device (${current.activeDelegate.name}) • Seq #$nextSequence"
             RoutingDecision.CLOUD_ESCALATED -> {
-                val formatLabel = if (modeSnapshot == ScannerMode.LIVE && liveFrameSnapshot != null) {
-                    "WebP ROI"
-                } else {
-                    "ROI"
-                }
+                val formatLabel = if (isRealFrame) "WebP ROI" else "ROI"
                 "QUEUED FOR CLOUD ESCALATION • $formatLabel Cropped" to if (current.isOfflineMode) {
                     "Buffered offline in outbox • Seq #$nextSequence"
                 } else {
@@ -470,7 +612,7 @@ class ScannerViewModel(
     private fun stepSimulatedFrame() {
         frameTick += 1
         _uiState.update { state ->
-            if (state.mode != ScannerMode.SIM) return@update state
+            if (state.mode != ScannerMode.SIM || state.isInspectingPhoto) return@update state
             val detections = buildSimulatedDetections(state.activePack, state.scenario, frameTick)
             val routing = router.route(detections, forceEscalate = state.forceEscalate)
             state.copy(

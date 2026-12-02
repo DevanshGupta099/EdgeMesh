@@ -228,6 +228,12 @@ class InMemoryInspectionRepository : InspectionRepository {
         return rolledBack
     }
 
+    override suspend fun deleteInspection(idempotencyKey: String) {
+        _inspections.update { current ->
+            current.filterNot { it.clientIdempotencyKey == idempotencyKey }
+        }
+    }
+
     override suspend fun clearAll() {
         _inspections.value = emptyList()
     }

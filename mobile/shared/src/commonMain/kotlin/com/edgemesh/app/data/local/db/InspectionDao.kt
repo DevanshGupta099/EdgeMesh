@@ -156,6 +156,15 @@ interface InspectionDao {
     @Query("DELETE FROM inspections")
     suspend fun deleteAllInspections()
 
+    @Query("DELETE FROM inspections WHERE clientIdempotencyKey = :idempotencyKey")
+    suspend fun deleteInspectionByKey(idempotencyKey: String)
+
+    @Transaction
+    suspend fun deleteInspectionAndOutbox(idempotencyKey: String) {
+        deleteOutboxItem(idempotencyKey)
+        deleteInspectionByKey(idempotencyKey)
+    }
+
     @Transaction
     suspend fun clearAllInspectionsAndOutbox() {
         deleteAllOutboxItems()

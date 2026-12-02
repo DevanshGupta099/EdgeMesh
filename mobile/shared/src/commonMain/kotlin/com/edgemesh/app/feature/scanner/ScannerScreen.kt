@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +46,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,11 +57,13 @@ import com.edgemesh.app.core.designsystem.EdgeMeshMonoStyles
 import com.edgemesh.app.core.designsystem.HudGlassPill
 import com.edgemesh.app.core.designsystem.StatusBadge
 import com.edgemesh.app.core.designsystem.formatFixed
+import com.edgemesh.app.core.platform.rememberPhotoPicker
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.RoutingDecision
 import com.edgemesh.app.domain.model.ThermalState
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScannerScreen(
     viewModel: ScannerViewModel,
@@ -64,25 +71,38 @@ fun ScannerScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val visionEngine = viewModel.visionEngine
+    val launchPhotoPicker = rememberPhotoPicker(onPhotoSelected = viewModel::inspectPhoto)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(EdgeMeshColors.ObsidianBg),
     ) {
-        if (state.mode == ScannerMode.LIVE && visionEngine != null) {
+        val inspectedBitmap = state.inspectedPhotoBitmap
+        if (inspectedBitmap != null) {
+            Image(
+                bitmap = inspectedBitmap,
+                contentDescription = "Inspected gallery photo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (state.mode == ScannerMode.LIVE && visionEngine != null) {
             CameraPreviewSurface(
                 visionEngine = visionEngine,
                 targetFps = state.throttlePolicy.targetAnalyzerFps,
+                useFrontCamera = state.useFrontCamera,
+                torchEnabled = state.torchEnabled,
+                onTorchAvailabilityChanged = viewModel::onTorchAvailabilityChanged,
+                onFrontCameraAvailabilityChanged = viewModel::onFrontCameraAvailabilityChanged,
                 onFrameAnalyzed = viewModel::onLiveFrameAnalyzed,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // Normalized detections + ROI crop + framing reticles overlay
+        // Aspect-ratio-accurate detections + ROI crop + framing reticles overlay
         ViewfinderCanvasOverlay(
             state = state,
-            showGridBackground = state.mode == ScannerMode.SIM || visionEngine == null,
+            showGridBackground = !state.isInspectingPhoto && (state.mode == ScannerMode.SIM || visionEngine == null),
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -96,8 +116,8 @@ fun ScannerScreen(
         ) {
             TelemetryHudBar(
                 state = state,
-                liveSupported = visionEngine != null,
-                onSelectMode = viewModel::setScannerMode,
+                onOpenLab = viewModel::openLabSheet,
+                onExitPhoto = viewModel::exitPhotoInspect,
             )
 
             if (state.throttlePolicy.emitThrottleWarning) {
@@ -129,20 +149,39 @@ fun ScannerScreen(
             }
         }
 
-        // Bottom glass control dock
+        // Clean bottom glass field-control dock
         ScannerControlDock(
             state = state,
+            canInspectPhoto = visionEngine != null,
             onSelectPack = viewModel::selectDomainPack,
-            onSelectScenario = viewModel::selectScenario,
-            onCycleThermal = viewModel::cycleThermalState,
-            onToggleOffline = viewModel::toggleOfflineMode,
-            onToggleForceEscalate = viewModel::toggleForceEscalate,
+            onToggleTorch = viewModel::toggleTorch,
+            onFlipLens = viewModel::toggleCameraLens,
+            onInspectPhoto = launchPhotoPicker,
             onCapture = viewModel::captureInspection,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 10.dp),
         )
+    }
+
+    if (state.isLabSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::closeLabSheet,
+            containerColor = EdgeMeshColors.GraphiteSurface,
+            contentColor = EdgeMeshColors.TextPrimary,
+        ) {
+            LabControlsSheetContent(
+                state = state,
+                liveSupported = visionEngine != null,
+                onSelectMode = viewModel::setScannerMode,
+                onSelectScenario = viewModel::selectScenario,
+                onCycleThermal = viewModel::cycleThermalState,
+                onToggleOffline = viewModel::toggleOfflineMode,
+                onToggleForceEscalate = viewModel::toggleForceEscalate,
+                onClose = viewModel::closeLabSheet,
+            )
+        }
     }
 }
 
@@ -153,6 +192,43 @@ private fun ViewfinderCanvasOverlay(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+
+    fun projectRect(
+        normLeft: Float,
+        normTop: Float,
+        normRight: Float,
+        normBottom: Float,
+        canvasW: Float,
+        canvasH: Float,
+    ): ProjectedRect = when {
+        state.isInspectingPhoto -> CoordinateMapper.projectContentFit(
+            normLeft = normLeft,
+            normTop = normTop,
+            normRight = normRight,
+            normBottom = normBottom,
+            sourceWidth = state.frameWidth,
+            sourceHeight = state.frameHeight,
+            canvasWidth = canvasW,
+            canvasHeight = canvasH,
+        )
+        state.mode == ScannerMode.LIVE && state.frameWidth > 0 && state.frameHeight > 0 ->
+            CoordinateMapper.projectFillCenter(
+                normLeft = normLeft,
+                normTop = normTop,
+                normRight = normRight,
+                normBottom = normBottom,
+                sourceWidth = state.frameWidth,
+                sourceHeight = state.frameHeight,
+                canvasWidth = canvasW,
+                canvasHeight = canvasH,
+            )
+        else -> ProjectedRect(
+            leftPx = normLeft * canvasW,
+            topPx = normTop * canvasH,
+            rightPx = normRight * canvasW,
+            bottomPx = normBottom * canvasH,
+        )
+    }
 
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.toPx() }
@@ -187,7 +263,7 @@ private fun ViewfinderCanvasOverlay(
             // Viewfinder framing reticles
             val margin = 20.dp.toPx()
             val topY = h * 0.14f
-            val bottomY = h * 0.64f
+            val bottomY = h * 0.68f
             val cornerLen = 18.dp.toPx()
             val reticleStroke = 1.5.dp.toPx()
             drawLine(EdgeMeshColors.TextMuted, Offset(margin, topY), Offset(margin + cornerLen, topY), reticleStroke)
@@ -199,27 +275,23 @@ private fun ViewfinderCanvasOverlay(
             drawLine(EdgeMeshColors.TextMuted, Offset(w - margin, bottomY), Offset(w - margin - cornerLen, bottomY), reticleStroke)
             drawLine(EdgeMeshColors.TextMuted, Offset(w - margin, bottomY), Offset(w - margin, bottomY - cornerLen), reticleStroke)
 
-            // Detection boxes
+            // Detection boxes (projected cleanly for FILL_CENTER or ContentScale.Fit)
             state.detections.forEach { box ->
                 val color = when {
                     box.confidence >= 0.75f -> EdgeMeshColors.ElectricEmerald
                     box.confidence >= 0.35f -> EdgeMeshColors.PrecisionAmber
                     else -> EdgeMeshColors.TextMuted
                 }
-                val left = box.left * w
-                val top = box.top * h
-                val boxW = (box.right - box.left) * w
-                val boxH = (box.bottom - box.top) * h
-
+                val projected = projectRect(box.left, box.top, box.right, box.bottom, w, h)
                 drawRect(
                     color = color.copy(alpha = if (box.confidence >= 0.35f) 0.11f else 0.05f),
-                    topLeft = Offset(left, top),
-                    size = Size(boxW, boxH),
+                    topLeft = Offset(projected.leftPx, projected.topPx),
+                    size = Size(projected.widthPx, projected.heightPx),
                 )
                 drawRect(
                     color = color,
-                    topLeft = Offset(left, top),
-                    size = Size(boxW, boxH),
+                    topLeft = Offset(projected.leftPx, projected.topPx),
+                    size = Size(projected.widthPx, projected.heightPx),
                     style = Stroke(width = if (box.confidence >= 0.35f) 2.dp.toPx() else 1.dp.toPx()),
                 )
             }
@@ -227,14 +299,11 @@ private fun ViewfinderCanvasOverlay(
             // Padded ROI Crop Box when CLOUD_ESCALATED
             val crop = state.routingResult.targetCropRegion
             if (state.routingResult.decision == RoutingDecision.CLOUD_ESCALATED && crop != null) {
-                val left = crop.left * w
-                val top = crop.top * h
-                val cropW = (crop.right - crop.left) * w
-                val cropH = (crop.bottom - crop.top) * h
+                val projectedCrop = projectRect(crop.left, crop.top, crop.right, crop.bottom, w, h)
                 drawRect(
                     color = EdgeMeshColors.PrecisionAmber,
-                    topLeft = Offset(left, top),
-                    size = Size(cropW, cropH),
+                    topLeft = Offset(projectedCrop.leftPx, projectedCrop.topPx),
+                    size = Size(projectedCrop.widthPx, projectedCrop.heightPx),
                     style = Stroke(
                         width = 2.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
@@ -250,8 +319,10 @@ private fun ViewfinderCanvasOverlay(
                 box.confidence >= 0.35f -> EdgeMeshColors.PrecisionAmber
                 else -> EdgeMeshColors.TextMuted
             }
-            val xPx = (box.left * widthPx).roundToInt().coerceAtLeast(8)
-            val yPx = ((box.top * heightPx) - with(density) { 22.dp.toPx() }).roundToInt().coerceAtLeast(8)
+            val projected = projectRect(box.left, box.top, box.right, box.bottom, widthPx, heightPx)
+            val xPx = projected.leftPx.roundToInt().coerceIn(8, (widthPx - 140f).roundToInt().coerceAtLeast(8))
+            val yPx = (projected.topPx - with(density) { 22.dp.toPx() }).roundToInt()
+                .coerceIn(8, (heightPx - 80f).roundToInt().coerceAtLeast(8))
 
             Box(
                 modifier = Modifier
@@ -273,9 +344,10 @@ private fun ViewfinderCanvasOverlay(
         // Padded ROI Crop label
         val crop = state.routingResult.targetCropRegion
         if (state.routingResult.decision == RoutingDecision.CLOUD_ESCALATED && crop != null) {
-            val cropXPx = (crop.left * widthPx).roundToInt().coerceAtLeast(8)
-            val cropYPx = ((crop.bottom * heightPx) + with(density) { 4.dp.toPx() }).roundToInt()
-                .coerceAtMost((heightPx * 0.68f).roundToInt())
+            val projectedCrop = projectRect(crop.left, crop.top, crop.right, crop.bottom, widthPx, heightPx)
+            val cropXPx = projectedCrop.leftPx.roundToInt().coerceAtLeast(8)
+            val cropYPx = (projectedCrop.bottomPx + with(density) { 4.dp.toPx() }).roundToInt()
+                .coerceIn(8, (heightPx * 0.72f).roundToInt())
             Box(
                 modifier = Modifier
                     .offset { IntOffset(cropXPx, cropYPx) }
@@ -298,8 +370,8 @@ private fun ViewfinderCanvasOverlay(
 @Composable
 private fun TelemetryHudBar(
     state: ScannerUiState,
-    liveSupported: Boolean,
-    onSelectMode: (ScannerMode) -> Unit,
+    onOpenLab: () -> Unit,
+    onExitPhoto: () -> Unit,
 ) {
     val thermalColor = when (state.thermalState) {
         ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
@@ -337,7 +409,7 @@ private fun TelemetryHudBar(
                 )
                 HudSeparator()
                 Text(
-                    text = "${formatFixed(state.telemetry.fps, 0)} FPS",
+                    text = if (state.isInspectingPhoto) "PHOTO" else "${formatFixed(state.telemetry.fps, 0)} FPS",
                     style = EdgeMeshMonoStyles.HudReadout,
                     color = EdgeMeshColors.TextPrimary,
                 )
@@ -354,7 +426,7 @@ private fun TelemetryHudBar(
             }
         }
 
-        // Live routing preview strip + LIVE / SIM mode pill
+        // Live routing preview strip + Photo Exit / LAB pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -367,59 +439,41 @@ private fun TelemetryHudBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "${state.activePack.displayName.uppercase()} ${state.activeModelVersion}",
-                    style = EdgeMeshMonoStyles.HudReadout,
-                    color = EdgeMeshColors.TextSecondary,
-                )
-                if (liveSupported) {
-                    ModeTogglePill(
-                        selectedMode = state.mode,
-                        onSelectMode = onSelectMode,
+                if (state.isInspectingPhoto) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(EdgeMeshColors.SignalCrimson.copy(alpha = 0.20f))
+                            .border(1.dp, EdgeMeshColors.SignalCrimson.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onExitPhoto)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "EXIT PHOTO",
+                            style = EdgeMeshMonoStyles.HudReadout,
+                            color = EdgeMeshColors.SignalCrimson,
+                        )
+                    }
+                }
+
+                val labActive = state.mode == ScannerMode.SIM || state.forceEscalate || state.isOfflineMode
+                val labColor = if (labActive) EdgeMeshColors.PrecisionAmber else EdgeMeshColors.CoolCyan
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(EdgeMeshColors.HudGlassSurface)
+                        .border(1.dp, labColor.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onOpenLab)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (state.mode == ScannerMode.SIM) "LAB (SIM)" else "LAB",
+                        style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+                        color = labColor,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModeTogglePill(
-    selectedMode: ScannerMode,
-    onSelectMode: (ScannerMode) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(EdgeMeshColors.HudGlassSurface)
-            .border(1.dp, EdgeMeshColors.HairlineBorder, RoundedCornerShape(8.dp))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        ScannerMode.entries.forEach { mode ->
-            val selected = mode == selectedMode
-            val accent = if (mode == ScannerMode.LIVE) {
-                EdgeMeshColors.ElectricEmerald
-            } else {
-                EdgeMeshColors.CoolCyan
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
-                    .clickable { onSelectMode(mode) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = mode.label,
-                    style = EdgeMeshMonoStyles.HudReadout.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    ),
-                    color = if (selected) accent else EdgeMeshColors.TextMuted,
-                )
             }
         }
     }
@@ -480,11 +534,11 @@ private fun CaptureBannerCard(
 @Composable
 private fun ScannerControlDock(
     state: ScannerUiState,
+    canInspectPhoto: Boolean,
     onSelectPack: (DomainPack) -> Unit,
-    onSelectScenario: (SimulatedScenario) -> Unit,
-    onCycleThermal: () -> Unit,
-    onToggleOffline: () -> Unit,
-    onToggleForceEscalate: () -> Unit,
+    onToggleTorch: () -> Unit,
+    onFlipLens: () -> Unit,
+    onInspectPhoto: () -> Unit,
     onCapture: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -515,80 +569,42 @@ private fun ScannerControlDock(
                 }
             }
 
-            if (state.mode == ScannerMode.SIM) {
-                // Simulated scenario + Thermal cycle pills
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SimulatedScenario.entries.forEach { scenario ->
-                        DockChip(
-                            label = scenario.shortLabel,
-                            selected = scenario == state.scenario,
-                            accentColor = EdgeMeshColors.CoolCyan,
-                            onClick = { onSelectScenario(scenario) },
-                        )
-                    }
-
-                    val thermalColor = when (state.thermalState) {
-                        ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
-                        ThermalState.MODERATE -> EdgeMeshColors.CoolCyan
-                        ThermalState.SEVERE -> EdgeMeshColors.PrecisionAmber
-                        ThermalState.CRITICAL -> EdgeMeshColors.SignalCrimson
-                    }
-                    DockChip(
-                        label = "Thermal: ${state.thermalState.name}",
-                        selected = true,
-                        accentColor = thermalColor,
-                        onClick = onCycleThermal,
-                    )
-                }
-            } else {
-                // Live LiteRT + System Telemetry readout strip
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(EdgeMeshColors.GraphiteSurface)
-                        .border(1.dp, EdgeMeshColors.HairlineBorder, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    val modelStatus = if (state.isLiveModelReady) {
-                        "LITERT INT8 (${state.activeDelegate.name})"
-                    } else {
-                        "LOADING LITERT..."
-                    }
-                    Text(
-                        text = "$modelStatus • CAP ${state.throttlePolicy.targetAnalyzerFps} FPS • MEM ${state.telemetry.memoryUsageMb}MB • BAT ${state.telemetry.batteryPercent}%",
-                        style = EdgeMeshMonoStyles.HudReadout,
-                        color = if (state.isLiveModelReady) EdgeMeshColors.CoolCyan else EdgeMeshColors.PrecisionAmber,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Force Escalate + Offline + Tactile CAPTURE Shutter
+            // Clean Field Action Row: Torch + Flip Lens + Inspect Photo + CAPTURE
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val torchAvailable = !state.isInspectingPhoto &&
+                    state.mode == ScannerMode.LIVE &&
+                    !state.useFrontCamera &&
+                    state.hasFlashUnit
                 DockChip(
-                    label = if (state.forceEscalate) "Force Escalate: ON" else "Force Escalate",
-                    selected = state.forceEscalate,
+                    label = if (state.torchEnabled) "Torch ON" else "Torch",
+                    selected = state.torchEnabled,
+                    enabled = torchAvailable,
                     accentColor = EdgeMeshColors.PrecisionAmber,
-                    onClick = onToggleForceEscalate,
-                    modifier = Modifier.weight(1f),
+                    onClick = onToggleTorch,
+                )
+
+                val flipAvailable = !state.isInspectingPhoto &&
+                    state.mode == ScannerMode.LIVE &&
+                    state.hasFrontCamera
+                DockChip(
+                    label = if (state.useFrontCamera) "Front" else "Rear",
+                    selected = state.useFrontCamera,
+                    enabled = flipAvailable,
+                    accentColor = EdgeMeshColors.CoolCyan,
+                    onClick = onFlipLens,
                 )
 
                 DockChip(
-                    label = if (state.isOfflineMode) "Offline: ON" else "Offline",
-                    selected = state.isOfflineMode,
-                    accentColor = EdgeMeshColors.PrecisionAmber,
-                    onClick = onToggleOffline,
+                    label = if (state.isAnalyzingPhoto) "Loading..." else "Photo",
+                    selected = state.isInspectingPhoto,
+                    enabled = canInspectPhoto && !state.isAnalyzingPhoto,
+                    accentColor = EdgeMeshColors.CoolCyan,
+                    onClick = onInspectPhoto,
+                    modifier = Modifier.weight(1f),
                 )
 
                 val captureAccent = if (state.routingResult.decision == RoutingDecision.CLOUD_ESCALATED) {
@@ -624,24 +640,180 @@ private fun ScannerControlDock(
 }
 
 @Composable
+private fun LabControlsSheetContent(
+    state: ScannerUiState,
+    liveSupported: Boolean,
+    onSelectMode: (ScannerMode) -> Unit,
+    onSelectScenario: (SimulatedScenario) -> Unit,
+    onCycleThermal: () -> Unit,
+    onToggleOffline: () -> Unit,
+    onToggleForceEscalate: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Simulation & Field Lab",
+                style = MaterialTheme.typography.titleMedium,
+                color = EdgeMeshColors.TextPrimary,
+            )
+            StatusBadge(
+                label = "${state.activePack.displayName.uppercase()} ${state.activeModelVersion}",
+                color = EdgeMeshColors.CoolCyan,
+            )
+        }
+
+        if (liveSupported) {
+            Text(
+                text = "INPUT SOURCE",
+                style = MaterialTheme.typography.labelSmall,
+                color = EdgeMeshColors.TextSecondary,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ScannerMode.entries.forEach { mode ->
+                    DockChip(
+                        label = if (mode == ScannerMode.LIVE) "LIVE CAMERA" else "SIMULATOR",
+                        selected = mode == state.mode,
+                        accentColor = if (mode == ScannerMode.LIVE) {
+                            EdgeMeshColors.ElectricEmerald
+                        } else {
+                            EdgeMeshColors.CoolCyan
+                        },
+                        onClick = { onSelectMode(mode) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        if (state.mode == ScannerMode.SIM) {
+            Text(
+                text = "SIMULATED SCENARIO",
+                style = MaterialTheme.typography.labelSmall,
+                color = EdgeMeshColors.TextSecondary,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SimulatedScenario.entries.forEach { scenario ->
+                    DockChip(
+                        label = scenario.shortLabel,
+                        selected = scenario == state.scenario,
+                        accentColor = EdgeMeshColors.CoolCyan,
+                        onClick = { onSelectScenario(scenario) },
+                    )
+                }
+            }
+
+            val thermalColor = when (state.thermalState) {
+                ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
+                ThermalState.MODERATE -> EdgeMeshColors.CoolCyan
+                ThermalState.SEVERE -> EdgeMeshColors.PrecisionAmber
+                ThermalState.CRITICAL -> EdgeMeshColors.SignalCrimson
+            }
+            DockChip(
+                label = "Cycle Thermal State: ${state.thermalState.name} (${state.throttlePolicy.targetAnalyzerFps} FPS)",
+                selected = true,
+                accentColor = thermalColor,
+                onClick = onCycleThermal,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        HorizontalDivider(color = EdgeMeshColors.HairlineBorder)
+
+        Text(
+            text = "ROUTING & NETWORK OVERRIDES",
+            style = MaterialTheme.typography.labelSmall,
+            color = EdgeMeshColors.TextSecondary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DockChip(
+                label = if (state.forceEscalate) "Force Escalate: ON" else "Force Escalate: OFF",
+                selected = state.forceEscalate,
+                accentColor = EdgeMeshColors.PrecisionAmber,
+                onClick = onToggleForceEscalate,
+                modifier = Modifier.weight(1f),
+            )
+            DockChip(
+                label = if (state.isOfflineMode) "Offline Mode: ON" else "Offline Mode: OFF",
+                selected = state.isOfflineMode,
+                accentColor = EdgeMeshColors.PrecisionAmber,
+                onClick = onToggleOffline,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        Button(
+            onClick = onClose,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = EdgeMeshColors.ElectricEmerald,
+                contentColor = Color(0xFF06130E),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp),
+        ) {
+            Text(
+                text = "DONE",
+                style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+    }
+}
+
+@Composable
 private fun DockChip(
     label: String,
     selected: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    val bg = if (selected) accentColor.copy(alpha = 0.16f) else EdgeMeshColors.GraphiteSurface
-    val border = if (selected) accentColor.copy(alpha = 0.7f) else EdgeMeshColors.HairlineBorder
-    val textColor = if (selected) accentColor else EdgeMeshColors.TextSecondary
+    val bg = when {
+        !enabled -> EdgeMeshColors.GraphiteSurface.copy(alpha = 0.45f)
+        selected -> accentColor.copy(alpha = 0.16f)
+        else -> EdgeMeshColors.GraphiteSurface
+    }
+    val border = when {
+        !enabled -> EdgeMeshColors.HairlineBorder.copy(alpha = 0.45f)
+        selected -> accentColor.copy(alpha = 0.7f)
+        else -> EdgeMeshColors.HairlineBorder
+    }
+    val textColor = when {
+        !enabled -> EdgeMeshColors.TextMuted.copy(alpha = 0.55f)
+        selected -> accentColor
+        else -> EdgeMeshColors.TextSecondary
+    }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

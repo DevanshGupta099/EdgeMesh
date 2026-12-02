@@ -1,5 +1,6 @@
 package com.edgemesh.app.data.remote
 
+import com.edgemesh.app.data.local.prefs.AppPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,19 +26,35 @@ data class GatewayConfig(
 
 class GatewayConfigStore(
     initialConfig: GatewayConfig = GatewayConfig(),
+    private val appPreferences: AppPreferences? = null,
 ) {
+    constructor(appPreferences: AppPreferences) : this(
+        initialConfig = appPreferences.snapshot().let { prefs ->
+            GatewayConfig(
+                mode = prefs.gatewayMode,
+                baseUrl = prefs.gatewayBaseUrl,
+                authToken = prefs.authToken,
+            )
+        },
+        appPreferences = appPreferences,
+    )
+
     private val _config = MutableStateFlow(initialConfig)
     val config: StateFlow<GatewayConfig> = _config.asStateFlow()
 
     fun setMode(mode: TransportMode) {
+        appPreferences?.setGatewayMode(mode)
         _config.update { it.copy(mode = mode) }
     }
 
     fun setBaseUrl(baseUrl: String) {
+        appPreferences?.setGatewayBaseUrl(baseUrl)
         _config.update { it.copy(baseUrl = baseUrl) }
     }
 
     fun setAuthToken(authToken: String?) {
-        _config.update { it.copy(authToken = authToken?.takeIf { t -> t.isNotBlank() }) }
+        val normalized = authToken?.takeIf { it.isNotBlank() }
+        appPreferences?.setAuthToken(normalized)
+        _config.update { it.copy(authToken = normalized) }
     }
 }

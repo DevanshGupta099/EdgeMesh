@@ -278,7 +278,76 @@ fun ModelsScreen(
             }
         }
 
+        SectionHeading("WORKSPACE & DEVICE SESSION")
+        WorkspaceSessionCard(
+            email = state.session.userEmail ?: "Offline Field Operator",
+            roleName = state.session.userRole.displayName,
+            orgId = state.session.orgId,
+            deviceId = state.session.deviceId,
+            isOfflineSession = state.session.authToken == null,
+            onSignOut = viewModel::signOut,
+        )
+
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun WorkspaceSessionCard(
+    email: String,
+    roleName: String,
+    orgId: String,
+    deviceId: String,
+    isOfflineSession: Boolean,
+    onSignOut: () -> Unit,
+) {
+    EdgeMetricCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = email,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EdgeMeshColors.TextPrimary,
+                )
+                Text(
+                    text = "$roleName • Org: $orgId",
+                    style = EdgeMeshMonoStyles.HashOrKey,
+                    color = EdgeMeshColors.TextSecondary,
+                )
+            }
+            StatusBadge(
+                label = if (isOfflineSession) "FIELD OFFLINE" else "WORKSPACE",
+                color = if (isOfflineSession) EdgeMeshColors.PrecisionAmber else EdgeMeshColors.ElectricEmerald,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Device ID: $deviceId",
+            style = EdgeMeshMonoStyles.HashOrKey,
+            color = EdgeMeshColors.TextMuted,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onSignOut,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = EdgeMeshColors.SignalCrimson,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp),
+        ) {
+            Text(
+                text = "SIGN OUT / SWITCH WORKSPACE",
+                style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+            )
+        }
     }
 }
 

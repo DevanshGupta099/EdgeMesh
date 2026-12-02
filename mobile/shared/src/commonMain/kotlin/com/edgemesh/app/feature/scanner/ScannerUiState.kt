@@ -1,5 +1,6 @@
 package com.edgemesh.app.feature.scanner
 
+import androidx.compose.ui.graphics.ImageBitmap
 import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
@@ -47,6 +48,15 @@ data class ScannerUiState(
     val isOfflineMode: Boolean = false,
     val forceEscalate: Boolean = false,
     val detections: List<DetectionBox> = emptyList(),
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
+    val useFrontCamera: Boolean = false,
+    val torchEnabled: Boolean = false,
+    val hasFlashUnit: Boolean = false,
+    val hasFrontCamera: Boolean = false,
+    val inspectedPhotoBitmap: ImageBitmap? = null,
+    val isAnalyzingPhoto: Boolean = false,
+    val isLabSheetOpen: Boolean = false,
     val routingResult: RoutingResult = RoutingResult(
         decision = RoutingDecision.DISCARDED,
         topConfidence = 0f,
@@ -64,4 +74,7 @@ data class ScannerUiState(
     ),
     val captureBanner: CaptureBanner? = null,
     val sequenceCounter: Long = 0L,
-)
+) {
+    val isInspectingPhoto: Boolean
+        get() = inspectedPhotoBitmap != null
+}

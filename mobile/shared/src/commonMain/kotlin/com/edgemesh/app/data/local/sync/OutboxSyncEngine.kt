@@ -2,12 +2,20 @@ package com.edgemesh.app.data.local.sync
 
 import com.edgemesh.app.core.platform.ClockProvider
 import com.edgemesh.app.core.platform.LocalFileStorage
+import com.edgemesh.app.core.platform.TelemetryProvider
 import com.edgemesh.app.core.platform.createPlatformClock
 import com.edgemesh.app.data.local.db.EdgeMeshDatabase
 import com.edgemesh.app.data.local.db.InspectionDao
 import com.edgemesh.app.data.local.db.toDomain
+import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.remote.EdgeMeshApiClient
+import com.edgemesh.app.data.remote.GatewayConfigStore
+import com.edgemesh.app.data.remote.IngestTelemetryBatchRequest
+import com.edgemesh.app.data.remote.TransportMode
+import com.edgemesh.app.data.remote.WireTelemetrySample
 import com.edgemesh.app.domain.model.SyncStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -25,6 +33,10 @@ class OutboxSyncEngine(
     private val transport: SyncTransport = LoopbackSyncTransport(),
     private val clock: ClockProvider = createPlatformClock(),
     private val maxCropCacheBytes: Long = LocalFileStorage.DEFAULT_LRU_CACHE_CAP_BYTES,
+    private val apiClient: EdgeMeshApiClient? = null,
+    private val gatewayConfigStore: GatewayConfigStore? = null,
+    private val telemetryProvider: TelemetryProvider? = null,
+    private val appPreferences: AppPreferences? = null,
     private val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -37,6 +49,10 @@ class OutboxSyncEngine(
         transport: SyncTransport = LoopbackSyncTransport(),
         clock: ClockProvider = createPlatformClock(),
         maxCropCacheBytes: Long = LocalFileStorage.DEFAULT_LRU_CACHE_CAP_BYTES,
+        apiClient: EdgeMeshApiClient? = null,
+        gatewayConfigStore: GatewayConfigStore? = null,
+        telemetryProvider: TelemetryProvider? = null,
+        appPreferences: AppPreferences? = null,
         json: Json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
@@ -47,6 +63,10 @@ class OutboxSyncEngine(
         transport = transport,
         clock = clock,
         maxCropCacheBytes = maxCropCacheBytes,
+        apiClient = apiClient,
+        gatewayConfigStore = gatewayConfigStore,
+        telemetryProvider = telemetryProvider,
+        appPreferences = appPreferences,
         json = json,
     )
 
@@ -100,6 +120,13 @@ class OutboxSyncEngine(
                 }
             }
 
+            if (synced > 0 &&
+                apiClient != null &&
+                gatewayConfigStore?.config?.value?.mode == TransportMode.LIVE_GATEWAY
+            ) {
+                ingestLiveTelemetrySnapshot()
+            }
+
             val evicted = fileStorage.enforceLruCapBytes(
                 directory = "crops",
                 maxBytes = maxCropCacheBytes,
@@ -112,4 +139,30 @@ class OutboxSyncEngine(
                 evictedCropFiles = evicted,
             )
         }
+
+    private suspend fun ingestLiveTelemetrySnapshot() {
+        val client = apiClient ?: return
+        val telemetry = runCatching { telemetryProvider?.observeTelemetry()?.firstOrNull() }.getOrNull()
+            ?: return
+        val prefs = appPreferences?.snapshot()
+        runCatching {
+            client.ingestTelemetryBatch(
+                IngestTelemetryBatchRequest(
+                    orgId = prefs?.orgId ?: "org-edgemesh-ind",
+                    deviceId = prefs?.deviceId ?: "em-field-0001",
+                    samples = listOf(
+                        WireTelemetrySample(
+                            thermalState = telemetry.thermalState.name,
+                            activeDelegate = telemetry.activeDelegate.name,
+                            rollingFps = telemetry.fps,
+                            inferenceLatencyMs = telemetry.inferenceLatencyMs.toFloat(),
+                            heapUsedMb = telemetry.memoryUsageMb.toFloat(),
+                            capturedAtEpochMs = telemetry.timestampEpochMs.takeIf { it > 0L }
+                                ?: clock.nowEpochMillis(),
+                        ),
+                    ),
+                ),
+            )
+        }
+    }
 }

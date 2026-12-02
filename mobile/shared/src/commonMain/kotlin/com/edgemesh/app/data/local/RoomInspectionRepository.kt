@@ -197,6 +197,10 @@ class RoomInspectionRepository(
         return dao.getModelByPack(pack.name)?.toDomain()
     }
 
+    override suspend fun deleteInspection(idempotencyKey: String) {
+        dao.deleteInspectionAndOutbox(idempotencyKey)
+    }
+
     override suspend fun clearAll() {
         dao.clearAllInspectionsAndOutbox()
     }

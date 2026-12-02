@@ -1,5 +1,6 @@
 package com.edgemesh.app.feature.history
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,31 +14,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.edgemesh.app.core.designsystem.EdgeMeshColors
 import com.edgemesh.app.core.designsystem.EdgeMeshMonoStyles
 import com.edgemesh.app.core.designsystem.EdgeMetricCard
 import com.edgemesh.app.core.designsystem.StatusBadge
+import com.edgemesh.app.core.designsystem.formatFileSizeKb
 import com.edgemesh.app.core.designsystem.formatFixed
 import com.edgemesh.app.core.designsystem.formatUtcTimestamp
 import com.edgemesh.app.domain.model.InspectionRecord
@@ -78,26 +87,49 @@ fun HistoryScreen(
                 )
             }
 
-            val pendingTotal = maxOf(state.summary.pendingCount, state.pendingOutboxCount)
-            if (pendingTotal > 0 || state.isSyncing) {
-                val pillColor = if (state.isSyncing) {
-                    EdgeMeshColors.CoolCyan
-                } else {
-                    EdgeMeshColors.PrecisionAmber
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (state.failedCount > 0 && !state.isSyncing) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(EdgeMeshColors.SignalCrimson.copy(alpha = 0.16f))
+                            .border(
+                                1.dp,
+                                EdgeMeshColors.SignalCrimson.copy(alpha = 0.75f),
+                                RoundedCornerShape(999.dp),
+                            )
+                            .clickable { viewModel.retryFailed() }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = "RETRY FAILED (${state.failedCount})",
+                            style = EdgeMeshMonoStyles.HudReadout,
+                            color = EdgeMeshColors.SignalCrimson,
+                        )
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pillColor.copy(alpha = 0.16f))
-                        .border(1.dp, pillColor.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                        .clickable(enabled = !state.isSyncing) { viewModel.syncNow() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = if (state.isSyncing) "SYNCING..." else "SYNC NOW ($pendingTotal)",
-                        style = EdgeMeshMonoStyles.HudReadout,
-                        color = pillColor,
-                    )
+
+                val pendingTotal = maxOf(state.summary.pendingCount, state.pendingOutboxCount)
+                if (pendingTotal > 0 || state.isSyncing) {
+                    val pillColor = if (state.isSyncing) {
+                        EdgeMeshColors.CoolCyan
+                    } else {
+                        EdgeMeshColors.PrecisionAmber
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pillColor.copy(alpha = 0.16f))
+                            .border(1.dp, pillColor.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                            .clickable(enabled = !state.isSyncing) { viewModel.syncNow() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = if (state.isSyncing) "SYNCING..." else "SYNC NOW ($pendingTotal)",
+                            style = EdgeMeshMonoStyles.HudReadout,
+                            color = pillColor,
+                        )
+                    }
                 }
             }
         }
@@ -172,6 +204,7 @@ fun HistoryScreen(
                 ) { record ->
                     InspectionFeedCard(
                         record = record,
+                        loadCropPreview = viewModel::loadCropPreview,
                         onClick = { viewModel.openDetail(record) },
                     )
                 }
@@ -186,7 +219,11 @@ fun HistoryScreen(
             containerColor = EdgeMeshColors.GraphiteSurface,
             contentColor = EdgeMeshColors.TextPrimary,
         ) {
-            InspectionDetailSheetContent(record = selectedRecord)
+            InspectionDetailSheetContent(
+                record = selectedRecord,
+                loadCropPreview = viewModel::loadCropPreview,
+                onDelete = { viewModel.deleteInspection(selectedRecord) },
+            )
         }
     }
 }
@@ -255,6 +292,7 @@ private fun SummaryStat(
 @Composable
 private fun InspectionFeedCard(
     record: InspectionRecord,
+    loadCropPreview: suspend (String?) -> CropPreview?,
     onClick: () -> Unit,
 ) {
     val (routingLabel, routingColor) = when (record.routingDecision) {
@@ -263,6 +301,13 @@ private fun InspectionFeedCard(
         RoutingDecision.DISCARDED -> "DISCARDED" to EdgeMeshColors.TextMuted
     }
     val (syncLabel, syncColor) = syncStatusBadge(record.syncStatus)
+
+    val cropPreview by produceState<CropPreview?>(
+        initialValue = null,
+        key1 = record.cropLocalPath,
+    ) {
+        value = loadCropPreview(record.cropLocalPath)
+    }
 
     EdgeMetricCard(
         onClick = onClick,
@@ -289,9 +334,36 @@ private fun InspectionFeedCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (record.routingDecision == RoutingDecision.CLOUD_ESCALATED || !record.cropLocalPath.isNullOrBlank()) {
+                val bmp = cropPreview?.bitmap
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(EdgeMeshColors.ObsidianBg)
+                        .border(1.dp, EdgeMeshColors.HairlineBorder, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Cropped WebP ROI thumbnail",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = if (record.cropLocalPath?.endsWith(".webp") == true) "WEBP" else "ROI",
+                            style = EdgeMeshMonoStyles.HudReadout,
+                            color = EdgeMeshColors.TextMuted,
+                        )
+                    }
+                }
+            }
+
             Column(modifier = Modifier.weight(1f)) {
                 val primaryLabel = record.detections.firstOrNull()?.label ?: "no_detections"
                 Text(
@@ -307,7 +379,11 @@ private fun InspectionFeedCard(
                     color = EdgeMeshColors.TextSecondary,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 StatusBadge(label = routingLabel, color = routingColor)
                 StatusBadge(label = syncLabel, color = syncColor)
             }
@@ -327,7 +403,18 @@ private fun InspectionFeedCard(
 }
 
 @Composable
-private fun InspectionDetailSheetContent(record: InspectionRecord) {
+private fun InspectionDetailSheetContent(
+    record: InspectionRecord,
+    loadCropPreview: suspend (String?) -> CropPreview?,
+    onDelete: () -> Unit,
+) {
+    val cropPreview by produceState<CropPreview?>(
+        initialValue = null,
+        key1 = record.cropLocalPath,
+    ) {
+        value = loadCropPreview(record.cropLocalPath)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -344,6 +431,7 @@ private fun InspectionDetailSheetContent(record: InspectionRecord) {
                 text = "${record.domainPack.displayName} Inspection #${record.deviceSequenceNum}",
                 style = MaterialTheme.typography.headlineSmall,
                 color = EdgeMeshColors.TextPrimary,
+                modifier = Modifier.weight(1f),
             )
             StatusBadge(
                 label = record.routingDecision.name,
@@ -353,6 +441,56 @@ private fun InspectionDetailSheetContent(record: InspectionRecord) {
                     RoutingDecision.DISCARDED -> EdgeMeshColors.TextMuted
                 },
             )
+        }
+
+        if (!record.cropLocalPath.isNullOrBlank()) {
+            val preview = cropPreview
+            val bmp = preview?.bitmap
+            if (bmp != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "ESCALATED WEBP ROI CROP",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EdgeMeshColors.PrecisionAmber,
+                        )
+                        StatusBadge(
+                            label = "${formatFileSizeKb(preview.fileSizeBytes)} • >85% BW SAVED",
+                            color = EdgeMeshColors.CoolCyan,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 220.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EdgeMeshColors.ObsidianBg)
+                            .border(1.dp, EdgeMeshColors.PrecisionAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Full saved WebP ROI crop",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else {
+                DetailRow(
+                    label = "CROP ARTIFACT",
+                    value = if (preview != null) {
+                        "${record.cropLocalPath} (${formatFileSizeKb(preview.fileSizeBytes)} simulated stub)"
+                    } else {
+                        "${record.cropLocalPath} (not present locally)"
+                    },
+                    valueColor = EdgeMeshColors.TextSecondary,
+                )
+            }
         }
 
         DetailRow(label = "CLIENT IDEMPOTENCY KEY (UUIDv7)", value = record.clientIdempotencyKey)
@@ -428,6 +566,23 @@ private fun InspectionDetailSheetContent(record: InspectionRecord) {
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = EdgeMeshColors.TextSecondary,
+            )
+        }
+
+        HorizontalDivider(color = EdgeMeshColors.HairlineBorder)
+        OutlinedButton(
+            onClick = onDelete,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = EdgeMeshColors.SignalCrimson,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp),
+        ) {
+            Text(
+                text = "DELETE INSPECTION",
+                style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
             )
         }
 

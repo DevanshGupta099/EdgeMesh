@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.edgemesh.app.core.platform.BenchmarkResult
 import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.data.local.InspectionRepository
+import com.edgemesh.app.data.local.prefs.AppPreferences
+import com.edgemesh.app.data.local.prefs.AppPreferencesSnapshot
 import com.edgemesh.app.data.ota.OtaModelManager
 import com.edgemesh.app.data.ota.OtaStatusSnapshot
 import com.edgemesh.app.data.remote.GatewayConfig
@@ -49,6 +51,7 @@ data class ModelsUiState(
     val gatewayConfig: GatewayConfig = GatewayConfig(),
     val otaStatus: OtaStatusSnapshot = OtaStatusSnapshot(),
     val isOtaBusy: Boolean = false,
+    val session: AppPreferencesSnapshot = AppPreferencesSnapshot(),
 )
 
 class ModelsViewModel(
@@ -56,6 +59,7 @@ class ModelsViewModel(
     private val visionEngine: VisionEngine? = null,
     private val gatewayConfigStore: GatewayConfigStore? = null,
     private val otaModelManager: OtaModelManager? = null,
+    private val appPreferences: AppPreferences? = null,
     private val resolveModelPath: (ModelManifest) -> String = {
         it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
     },
@@ -108,8 +112,9 @@ class ModelsViewModel(
         gatewayConfigStore?.config ?: flowOf(GatewayConfig()),
         otaModelManager?.status ?: flowOf(OtaStatusSnapshot()),
         isOtaBusy,
-    ) { config, ota, busy ->
-        Triple(config, ota, busy)
+        appPreferences?.state ?: flowOf(AppPreferencesSnapshot()),
+    ) { config, ota, busy, session ->
+        GatewayOtaSessionTuple(config, ota, busy, session)
     }
 
     val uiState: StateFlow<ModelsUiState> = combine(
@@ -118,7 +123,7 @@ class ModelsViewModel(
         preferredDelegate,
         benchmarkState,
         gatewayAndOtaState,
-    ) { allModels, activeModel, delegate, bench, otaTuple ->
+    ) { allModels, activeModel, delegate, bench, extra ->
         ModelsUiState(
             models = allModels,
             activeModel = activeModel,
@@ -128,9 +133,10 @@ class ModelsViewModel(
             isBenchmarkRunning = bench.first,
             liveBenchmarkResult = bench.second,
             benchmarkError = bench.third,
-            gatewayConfig = otaTuple.first,
-            otaStatus = otaTuple.second,
-            isOtaBusy = otaTuple.third,
+            gatewayConfig = extra.gatewayConfig,
+            otaStatus = extra.otaStatus,
+            isOtaBusy = extra.isOtaBusy,
+            session = extra.session,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -157,6 +163,11 @@ class ModelsViewModel(
 
     fun setGatewayUrl(url: String) {
         gatewayConfigStore?.setBaseUrl(url)
+    }
+
+    fun signOut() {
+        appPreferences?.clearAuthSession()
+        gatewayConfigStore?.setAuthToken(null)
     }
 
     fun checkOtaUpdate() {
@@ -236,4 +247,11 @@ class ModelsViewModel(
             }
         }
     }
+
+    private data class GatewayOtaSessionTuple(
+        val gatewayConfig: GatewayConfig,
+        val otaStatus: OtaStatusSnapshot,
+        val isOtaBusy: Boolean,
+        val session: AppPreferencesSnapshot,
+    )
 }

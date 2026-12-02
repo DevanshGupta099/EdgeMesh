@@ -9,6 +9,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -33,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,10 @@ import java.util.concurrent.atomic.AtomicLong
 actual fun CameraPreviewSurface(
     visionEngine: VisionEngine,
     targetFps: Int,
+    useFrontCamera: Boolean,
+    torchEnabled: Boolean,
+    onTorchAvailabilityChanged: (Boolean) -> Unit,
+    onFrontCameraAvailabilityChanged: (Boolean) -> Unit,
     onFrameAnalyzed: (
         detections: List<DetectionBox>,
         inferenceMs: Double,
@@ -83,6 +89,7 @@ actual fun CameraPreviewSurface(
         )
     }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -159,6 +166,9 @@ actual fun CameraPreviewSurface(
     val latestVisionEngine by rememberUpdatedState(visionEngine)
     val latestTargetFps by rememberUpdatedState(targetFps)
     val latestOnFrameAnalyzed by rememberUpdatedState(onFrameAnalyzed)
+    val latestOnTorchAvail by rememberUpdatedState(onTorchAvailabilityChanged)
+    val latestOnFrontAvail by rememberUpdatedState(onFrontCameraAvailabilityChanged)
+    val latestTorchEnabled by rememberUpdatedState(torchEnabled)
 
     val previewView = remember(context) {
         PreviewView(context).apply {
@@ -167,7 +177,16 @@ actual fun CameraPreviewSurface(
         }
     }
 
-    DisposableEffect(lifecycleOwner, hasCameraPermission) {
+    LaunchedEffect(boundCamera, torchEnabled) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        val hasFlash = cam.cameraInfo.hasFlashUnit()
+        latestOnTorchAvail(hasFlash)
+        runCatching {
+            cam.cameraControl.enableTorch(hasFlash && torchEnabled)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, hasCameraPermission, useFrontCamera) {
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val mainHandler = Handler(Looper.getMainLooper())
         val analyzerExecutor = Executors.newSingleThreadExecutor()
@@ -182,6 +201,14 @@ actual fun CameraPreviewSurface(
                 runCatching {
                     val provider = cameraProviderFuture.get()
                     boundProvider = provider
+
+                    val hasBack = runCatching {
+                        provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+                    }.getOrDefault(false)
+                    val hasFront = runCatching {
+                        provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+                    }.getOrDefault(false)
+                    latestOnFrontAvail(hasFront && hasBack)
 
                     val preview = Preview.Builder().build().apply {
                         surfaceProvider = previewView.surfaceProvider
@@ -240,20 +267,25 @@ actual fun CameraPreviewSurface(
                     }
 
                     val selector = when {
-                        provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
-                            CameraSelector.DEFAULT_BACK_CAMERA
-                        provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
-                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        useFrontCamera && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
+                        hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
+                        hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                         else -> throw IllegalStateException("No camera lens found on device")
                     }
 
                     provider.unbindAll()
-                    provider.bindToLifecycle(
+                    val camera = provider.bindToLifecycle(
                         lifecycleOwner,
                         selector,
                         preview,
                         analysis,
                     )
+                    boundCamera = camera
+                    val hasFlash = camera.cameraInfo.hasFlashUnit()
+                    latestOnTorchAvail(hasFlash)
+                    runCatching {
+                        camera.cameraControl.enableTorch(hasFlash && latestTorchEnabled)
+                    }
                     cameraError = null
                 }.onFailure { error ->
                     Log.e(TAG, "Failed to bind CameraX use cases", error)
@@ -265,6 +297,7 @@ actual fun CameraPreviewSurface(
 
         onDispose {
             disposed = true
+            boundCamera = null
             runCatching { boundProvider?.unbindAll() }
             analyzerExecutor.shutdown()
         }
@@ -285,7 +318,7 @@ actual fun CameraPreviewSurface(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Camera unavailable: $msg\nSwitch to SIM mode for scripted scenarios.",
+                    text = "Camera unavailable: $msg\nOpen LAB to switch to SIM mode or pick a Gallery photo.",
                     style = EdgeMeshMonoStyles.HudReadout,
                     color = EdgeMeshColors.PrecisionAmber,
                 )

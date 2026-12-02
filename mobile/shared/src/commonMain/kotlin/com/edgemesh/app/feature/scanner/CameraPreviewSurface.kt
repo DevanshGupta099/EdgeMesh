@@ -10,6 +10,10 @@ import com.edgemesh.app.domain.model.HardwareDelegate
 expect fun CameraPreviewSurface(
     visionEngine: VisionEngine,
     targetFps: Int,
+    useFrontCamera: Boolean = false,
+    torchEnabled: Boolean = false,
+    onTorchAvailabilityChanged: (Boolean) -> Unit = {},
+    onFrontCameraAvailabilityChanged: (Boolean) -> Unit = {},
     onFrameAnalyzed: (
         detections: List<DetectionBox>,
         inferenceMs: Double,

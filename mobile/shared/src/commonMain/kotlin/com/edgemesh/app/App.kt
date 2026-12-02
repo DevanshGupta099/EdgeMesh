@@ -14,6 +14,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,8 @@ import com.edgemesh.app.core.designsystem.HistoryNavIcon
 import com.edgemesh.app.core.designsystem.ModelsNavIcon
 import com.edgemesh.app.core.designsystem.ScannerNavIcon
 import com.edgemesh.app.data.local.EdgeMeshServices
+import com.edgemesh.app.feature.auth.AuthScreen
+import com.edgemesh.app.feature.auth.AuthViewModel
 import com.edgemesh.app.feature.history.HistoryScreen
 import com.edgemesh.app.feature.history.HistoryViewModel
 import com.edgemesh.app.feature.models.ModelsScreen
@@ -44,6 +47,21 @@ private enum class EdgeMeshTab(val label: String) {
 @Composable
 fun App() {
     EdgeMeshTheme {
+        val appPreferences = remember { EdgeMeshServices.appPreferences }
+        val gatewayConfigStore = remember { EdgeMeshServices.gatewayConfigStore }
+        val prefsState by appPreferences.state.collectAsState()
+
+        if (!prefsState.isAuthenticated) {
+            val authViewModel: AuthViewModel = viewModel {
+                AuthViewModel(
+                    appPreferences = appPreferences,
+                    gatewayConfigStore = gatewayConfigStore,
+                )
+            }
+            AuthScreen(viewModel = authViewModel)
+            return@EdgeMeshTheme
+        }
+
         val repository = remember { EdgeMeshServices.repository }
         val fileStorage = remember { EdgeMeshServices.fileStorage }
         val outboxSyncEngine = remember { EdgeMeshServices.outboxSyncEngine }
@@ -51,7 +69,6 @@ fun App() {
         val visionEngine = remember { EdgeMeshServices.visionEngine }
         val frameCropper = remember { EdgeMeshServices.frameCropper }
         val telemetryProvider = remember { EdgeMeshServices.telemetryProvider }
-        val gatewayConfigStore = remember { EdgeMeshServices.gatewayConfigStore }
         val otaModelManager = remember { EdgeMeshServices.otaModelManager }
 
         LaunchedEffect(syncScheduler) {
@@ -66,12 +83,14 @@ fun App() {
                 visionEngine = visionEngine,
                 frameCropper = frameCropper,
                 telemetryProvider = telemetryProvider,
+                appPreferences = appPreferences,
                 resolveModelPath = EdgeMeshServices::resolveModelPath,
             )
         }
         val historyViewModel: HistoryViewModel = viewModel {
             HistoryViewModel(
                 repository = repository,
+                fileStorage = fileStorage,
                 outboxSyncEngine = outboxSyncEngine,
                 syncScheduler = syncScheduler,
             )
@@ -82,6 +101,7 @@ fun App() {
                 visionEngine = visionEngine,
                 gatewayConfigStore = gatewayConfigStore,
                 otaModelManager = otaModelManager,
+                appPreferences = appPreferences,
                 resolveModelPath = EdgeMeshServices::resolveModelPath,
             )
         }

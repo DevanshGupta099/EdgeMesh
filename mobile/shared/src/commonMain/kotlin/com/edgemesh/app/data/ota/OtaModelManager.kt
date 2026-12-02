@@ -3,6 +3,7 @@ package com.edgemesh.app.data.ota
 import com.edgemesh.app.core.platform.LocalFileStorage
 import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.data.local.InspectionRepository
+import com.edgemesh.app.data.local.prefs.AppPreferences
 import com.edgemesh.app.data.remote.CheckModelUpdateRequest
 import com.edgemesh.app.data.remote.EdgeMeshApiClient
 import com.edgemesh.app.data.remote.GatewayConfigStore
@@ -44,8 +45,9 @@ class OtaModelManager(
     private val visionEngine: VisionEngine,
     private val apiClient: EdgeMeshApiClient,
     private val gatewayConfigStore: GatewayConfigStore,
+    private val appPreferences: AppPreferences? = null,
     private val orgId: String = "org-edgemesh-ind",
-    private val deviceId: String = "edge-handheld-04",
+    private val deviceId: String = "em-field-0001",
 ) {
     private val _status = MutableStateFlow(OtaStatusSnapshot())
     val status: StateFlow<OtaStatusSnapshot> = _status.asStateFlow()
@@ -73,6 +75,7 @@ class OtaModelManager(
             return@withLock runSandboxSelfTestInternal(currentModel)
         }
 
+        val prefs = appPreferences?.snapshot()
         return@withLock try {
             emitStatus(
                 state = OtaState.CHECKING,
@@ -80,8 +83,8 @@ class OtaModelManager(
             )
             val response = apiClient.checkModelUpdate(
                 CheckModelUpdateRequest(
-                    orgId = orgId,
-                    deviceId = deviceId,
+                    orgId = prefs?.orgId ?: orgId,
+                    deviceId = prefs?.deviceId ?: deviceId,
                     domainPack = pack.name,
                     currentSemver = currentModel.semver,
                     activeDelegate = visionEngine.activeDelegate.name,

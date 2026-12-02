@@ -17,6 +17,10 @@ import com.edgemesh.app.domain.model.HardwareDelegate
 actual fun CameraPreviewSurface(
     visionEngine: VisionEngine,
     targetFps: Int,
+    useFrontCamera: Boolean,
+    torchEnabled: Boolean,
+    onTorchAvailabilityChanged: (Boolean) -> Unit,
+    onFrontCameraAvailabilityChanged: (Boolean) -> Unit,
     onFrameAnalyzed: (
         detections: List<DetectionBox>,
         inferenceMs: Double,
