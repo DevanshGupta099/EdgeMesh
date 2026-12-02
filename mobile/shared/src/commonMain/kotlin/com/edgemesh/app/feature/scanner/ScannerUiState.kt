@@ -9,6 +9,11 @@ import com.edgemesh.app.domain.model.ThermalState
 import com.edgemesh.app.domain.router.RoutingResult
 import com.edgemesh.app.domain.router.ThrottlePolicy
 
+enum class ScannerMode(val label: String) {
+    LIVE("LIVE"),
+    SIM("SIM"),
+}
+
 enum class SimulatedScenario(val shortLabel: String) {
     HIGH_CONFIDENCE("High-Conf ~0.88"),
     AMBIGUOUS("Ambiguous ~0.56"),
@@ -23,6 +28,8 @@ data class CaptureBanner(
 )
 
 data class ScannerUiState(
+    val mode: ScannerMode = ScannerMode.LIVE,
+    val isLiveModelReady: Boolean = false,
     val activePack: DomainPack = DomainPack.LOGISTICS,
     val activeModelVersion: String = "v1.0.0",
     val scenario: SimulatedScenario = SimulatedScenario.HIGH_CONFIDENCE,
@@ -47,12 +54,12 @@ data class ScannerUiState(
         reason = "Initializing frame loop.",
     ),
     val telemetry: TelemetrySnapshot = TelemetrySnapshot(
-        inferenceLatencyMs = 12.4,
-        fps = 30f,
+        inferenceLatencyMs = 0.0,
+        fps = 0f,
         activeDelegate = HardwareDelegate.NPU,
         thermalState = ThermalState.NOMINAL,
         memoryUsageMb = 184,
-        batteryPercent = 82,
+        batteryPercent = 100,
         timestampEpochMs = 0L,
     ),
     val captureBanner: CaptureBanner? = null,

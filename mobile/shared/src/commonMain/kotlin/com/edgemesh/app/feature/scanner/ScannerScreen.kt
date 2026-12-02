@@ -63,15 +63,26 @@ fun ScannerScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val visionEngine = viewModel.visionEngine
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(EdgeMeshColors.ObsidianBg),
     ) {
-        // Full-bleed simulated dark industrial viewfinder + live normalized overlays
+        if (state.mode == ScannerMode.LIVE && visionEngine != null) {
+            CameraPreviewSurface(
+                visionEngine = visionEngine,
+                targetFps = state.throttlePolicy.targetAnalyzerFps,
+                onFrameAnalyzed = viewModel::onLiveFrameAnalyzed,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Normalized detections + ROI crop + framing reticles overlay
         ViewfinderCanvasOverlay(
             state = state,
+            showGridBackground = state.mode == ScannerMode.SIM || visionEngine == null,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -83,7 +94,11 @@ fun ScannerScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TelemetryHudBar(state = state)
+            TelemetryHudBar(
+                state = state,
+                liveSupported = visionEngine != null,
+                onSelectMode = viewModel::setScannerMode,
+            )
 
             if (state.throttlePolicy.emitThrottleWarning) {
                 Surface(
@@ -134,6 +149,7 @@ fun ScannerScreen(
 @Composable
 private fun ViewfinderCanvasOverlay(
     state: ScannerUiState,
+    showGridBackground: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -146,17 +162,18 @@ private fun ViewfinderCanvasOverlay(
             val w = size.width
             val h = size.height
 
-            // Subtle tactical viewfinder grid
-            val gridColor = Color(0xFF141A24)
-            val cols = 6
-            val rows = 10
-            for (i in 1 until cols) {
-                val x = w * i / cols
-                drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-            }
-            for (j in 1 until rows) {
-                val y = h * j / rows
-                drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+            if (showGridBackground) {
+                val gridColor = Color(0xFF141A24)
+                val cols = 6
+                val rows = 10
+                for (i in 1 until cols) {
+                    val x = w * i / cols
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
+                }
+                for (j in 1 until rows) {
+                    val y = h * j / rows
+                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                }
             }
 
             // Center tactical crosshair
@@ -279,7 +296,11 @@ private fun ViewfinderCanvasOverlay(
 }
 
 @Composable
-private fun TelemetryHudBar(state: ScannerUiState) {
+private fun TelemetryHudBar(
+    state: ScannerUiState,
+    liveSupported: Boolean,
+    onSelectMode: (ScannerMode) -> Unit,
+) {
     val thermalColor = when (state.thermalState) {
         ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
         ThermalState.MODERATE -> EdgeMeshColors.CoolCyan
@@ -333,7 +354,7 @@ private fun TelemetryHudBar(state: ScannerUiState) {
             }
         }
 
-        // Live routing preview strip
+        // Live routing preview strip + LIVE / SIM mode pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -343,11 +364,63 @@ private fun TelemetryHudBar(state: ScannerUiState) {
                 label = "${state.routingResult.decision.name} • ${formatFixed(state.routingResult.topConfidence, 2)}",
                 color = routingColor,
             )
-            Text(
-                text = "${state.activePack.displayName.uppercase()} ${state.activeModelVersion}",
-                style = EdgeMeshMonoStyles.HudReadout,
-                color = EdgeMeshColors.TextSecondary,
-            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "${state.activePack.displayName.uppercase()} ${state.activeModelVersion}",
+                    style = EdgeMeshMonoStyles.HudReadout,
+                    color = EdgeMeshColors.TextSecondary,
+                )
+                if (liveSupported) {
+                    ModeTogglePill(
+                        selectedMode = state.mode,
+                        onSelectMode = onSelectMode,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeTogglePill(
+    selectedMode: ScannerMode,
+    onSelectMode: (ScannerMode) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(EdgeMeshColors.HudGlassSurface)
+            .border(1.dp, EdgeMeshColors.HairlineBorder, RoundedCornerShape(8.dp))
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        ScannerMode.entries.forEach { mode ->
+            val selected = mode == selectedMode
+            val accent = if (mode == ScannerMode.LIVE) {
+                EdgeMeshColors.ElectricEmerald
+            } else {
+                EdgeMeshColors.CoolCyan
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+                    .clickable { onSelectMode(mode) }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = mode.label,
+                    style = EdgeMeshMonoStyles.HudReadout.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    ),
+                    color = if (selected) accent else EdgeMeshColors.TextMuted,
+                )
+            }
         }
     }
 }
@@ -442,34 +515,59 @@ private fun ScannerControlDock(
                 }
             }
 
-            // Simulated scenario + Thermal cycle pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SimulatedScenario.entries.forEach { scenario ->
+            if (state.mode == ScannerMode.SIM) {
+                // Simulated scenario + Thermal cycle pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SimulatedScenario.entries.forEach { scenario ->
+                        DockChip(
+                            label = scenario.shortLabel,
+                            selected = scenario == state.scenario,
+                            accentColor = EdgeMeshColors.CoolCyan,
+                            onClick = { onSelectScenario(scenario) },
+                        )
+                    }
+
+                    val thermalColor = when (state.thermalState) {
+                        ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
+                        ThermalState.MODERATE -> EdgeMeshColors.CoolCyan
+                        ThermalState.SEVERE -> EdgeMeshColors.PrecisionAmber
+                        ThermalState.CRITICAL -> EdgeMeshColors.SignalCrimson
+                    }
                     DockChip(
-                        label = scenario.shortLabel,
-                        selected = scenario == state.scenario,
-                        accentColor = EdgeMeshColors.CoolCyan,
-                        onClick = { onSelectScenario(scenario) },
+                        label = "Thermal: ${state.thermalState.name}",
+                        selected = true,
+                        accentColor = thermalColor,
+                        onClick = onCycleThermal,
                     )
                 }
-
-                val thermalColor = when (state.thermalState) {
-                    ThermalState.NOMINAL -> EdgeMeshColors.ElectricEmerald
-                    ThermalState.MODERATE -> EdgeMeshColors.CoolCyan
-                    ThermalState.SEVERE -> EdgeMeshColors.PrecisionAmber
-                    ThermalState.CRITICAL -> EdgeMeshColors.SignalCrimson
+            } else {
+                // Live LiteRT + System Telemetry readout strip
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(EdgeMeshColors.GraphiteSurface)
+                        .border(1.dp, EdgeMeshColors.HairlineBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    val modelStatus = if (state.isLiveModelReady) {
+                        "LITERT INT8 (${state.activeDelegate.name})"
+                    } else {
+                        "LOADING LITERT..."
+                    }
+                    Text(
+                        text = "$modelStatus • CAP ${state.throttlePolicy.targetAnalyzerFps} FPS • MEM ${state.telemetry.memoryUsageMb}MB • BAT ${state.telemetry.batteryPercent}%",
+                        style = EdgeMeshMonoStyles.HudReadout,
+                        color = if (state.isLiveModelReady) EdgeMeshColors.CoolCyan else EdgeMeshColors.PrecisionAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                DockChip(
-                    label = "Thermal: ${state.thermalState.name}",
-                    selected = true,
-                    accentColor = thermalColor,
-                    onClick = onCycleThermal,
-                )
             }
 
             // Force Escalate + Offline + Tactile CAPTURE Shutter

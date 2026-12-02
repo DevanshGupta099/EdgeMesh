@@ -3,14 +3,19 @@ package com.edgemesh.app.feature.scanner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.edgemesh.app.core.platform.ClockProvider
+import com.edgemesh.app.core.platform.FrameCropper
 import com.edgemesh.app.core.platform.LocalFileStorage
 import com.edgemesh.app.core.platform.SyncScheduler
+import com.edgemesh.app.core.platform.TelemetryProvider
+import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.core.platform.createPlatformClock
 import com.edgemesh.app.data.local.InspectionRepository
 import com.edgemesh.app.domain.model.DetectionBox
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.InspectionRecord
+import com.edgemesh.app.domain.model.ModelManifest
+import com.edgemesh.app.domain.model.NormalizedRect
 import com.edgemesh.app.domain.model.RoutingDecision
 import com.edgemesh.app.domain.model.SyncStatus
 import com.edgemesh.app.domain.model.TelemetrySnapshot
@@ -18,6 +23,7 @@ import com.edgemesh.app.domain.model.ThermalState
 import com.edgemesh.app.domain.router.HybridConfidenceRouter
 import com.edgemesh.app.domain.router.ThermalGovernor
 import com.edgemesh.app.domain.router.UuidV7Generator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,12 +32,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
 
 class ScannerViewModel(
     private val repository: InspectionRepository,
     private val fileStorage: LocalFileStorage? = null,
     private val syncScheduler: SyncScheduler? = null,
+    val visionEngine: VisionEngine? = null,
+    private val frameCropper: FrameCropper? = null,
+    private val telemetryProvider: TelemetryProvider? = null,
+    private val resolveModelPath: (ModelManifest) -> String = {
+        it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
+    },
     private val router: HybridConfidenceRouter = HybridConfidenceRouter(),
     private val thermalGovernor: ThermalGovernor = ThermalGovernor(),
     private val clock: ClockProvider = createPlatformClock(),
@@ -39,32 +53,54 @@ class ScannerViewModel(
     autoStartLoop: Boolean = true,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(ScannerUiState())
+    private class CapturedLiveFrame(
+        val bytes: ByteArray,
+        val width: Int,
+        val height: Int,
+    )
+
+    private val initialMode = if (visionEngine != null) ScannerMode.LIVE else ScannerMode.SIM
+    private val _uiState = MutableStateFlow(ScannerUiState(mode = initialMode))
     val uiState: StateFlow<ScannerUiState> = _uiState.asStateFlow()
 
     private var frameTick = 0
     private var bannerDismissJob: Job? = null
+    private var latestActiveManifest: ModelManifest? = null
+
+    @Volatile
+    private var latestLiveFrame: CapturedLiveFrame? = null
 
     init {
         val initialPolicy = thermalGovernor.policyFor(ThermalState.NOMINAL)
-        val initialDetections = buildSimulatedDetections(
-            pack = DomainPack.LOGISTICS,
-            scenario = SimulatedScenario.HIGH_CONFIDENCE,
-            tick = 0,
-        )
+        val initialDetections = if (initialMode == ScannerMode.SIM) {
+            buildSimulatedDetections(
+                pack = DomainPack.LOGISTICS,
+                scenario = SimulatedScenario.HIGH_CONFIDENCE,
+                tick = 0,
+            )
+        } else {
+            emptyList()
+        }
         val initialRouting = router.route(initialDetections, forceEscalate = false)
         _uiState.update {
             it.copy(
                 throttlePolicy = initialPolicy,
-                activeDelegate = initialPolicy.preferredDelegateFallback.first(),
+                activeDelegate = visionEngine?.activeDelegate ?: initialPolicy.preferredDelegateFallback.first(),
                 detections = initialDetections,
                 routingResult = initialRouting,
-                telemetry = buildTelemetry(
-                    thermalState = ThermalState.NOMINAL,
-                    delegate = initialPolicy.preferredDelegateFallback.first(),
-                    targetFps = initialPolicy.targetAnalyzerFps,
-                    tick = 0,
-                ),
+                telemetry = if (initialMode == ScannerMode.SIM) {
+                    buildSimulatedTelemetry(
+                        thermalState = ThermalState.NOMINAL,
+                        delegate = initialPolicy.preferredDelegateFallback.first(),
+                        targetFps = initialPolicy.targetAnalyzerFps,
+                        tick = 0,
+                    )
+                } else {
+                    it.telemetry.copy(
+                        activeDelegate = visionEngine?.activeDelegate ?: HardwareDelegate.CPU,
+                        thermalState = ThermalState.NOMINAL,
+                    )
+                },
             )
         }
 
@@ -78,18 +114,59 @@ class ScannerViewModel(
 
         viewModelScope.launch {
             repository.observeActiveModel().collect { manifest ->
+                latestActiveManifest = manifest
                 _uiState.update { state ->
-                    val updatedDetections = buildSimulatedDetections(
-                        pack = manifest.domainPack,
-                        scenario = state.scenario,
-                        tick = frameTick,
-                    )
-                    state.copy(
-                        activePack = manifest.domainPack,
-                        activeModelVersion = manifest.semver,
-                        detections = updatedDetections,
-                        routingResult = router.route(updatedDetections, state.forceEscalate),
-                    )
+                    if (state.mode == ScannerMode.SIM) {
+                        val updatedDetections = buildSimulatedDetections(
+                            pack = manifest.domainPack,
+                            scenario = state.scenario,
+                            tick = frameTick,
+                        )
+                        state.copy(
+                            activePack = manifest.domainPack,
+                            activeModelVersion = manifest.semver,
+                            detections = updatedDetections,
+                            routingResult = router.route(updatedDetections, state.forceEscalate),
+                        )
+                    } else {
+                        state.copy(
+                            activePack = manifest.domainPack,
+                            activeModelVersion = manifest.semver,
+                        )
+                    }
+                }
+                if (visionEngine != null) {
+                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
+                }
+            }
+        }
+
+        if (telemetryProvider != null) {
+            viewModelScope.launch {
+                telemetryProvider.observeTelemetry().collect { snapshot ->
+                    val currentState = _uiState.value
+                    if (currentState.mode != ScannerMode.LIVE) return@collect
+
+                    val newPolicy = thermalGovernor.policyFor(snapshot.thermalState)
+                    val fallbackChanged =
+                        currentState.throttlePolicy.preferredDelegateFallback != newPolicy.preferredDelegateFallback
+
+                    _uiState.update { state ->
+                        if (state.mode != ScannerMode.LIVE) return@update state
+                        state.copy(
+                            thermalState = snapshot.thermalState,
+                            throttlePolicy = newPolicy,
+                            activeDelegate = snapshot.activeDelegate,
+                            isLiveModelReady = visionEngine?.isModelLoaded == true,
+                            telemetry = snapshot,
+                        )
+                    }
+
+                    if (fallbackChanged && visionEngine != null) {
+                        latestActiveManifest?.let { manifest ->
+                            loadEngineForManifest(manifest, newPolicy.preferredDelegateFallback)
+                        }
+                    }
                 }
             }
         }
@@ -98,9 +175,108 @@ class ScannerViewModel(
             viewModelScope.launch {
                 while (isActive) {
                     delay(700.milliseconds)
-                    stepSimulatedFrame()
+                    if (_uiState.value.mode == ScannerMode.SIM) {
+                        stepSimulatedFrame()
+                    }
                 }
             }
+        }
+    }
+
+    private suspend fun loadEngineForManifest(
+        manifest: ModelManifest,
+        preferredDelegates: List<HardwareDelegate>,
+    ) {
+        val engine = visionEngine ?: return
+        runCatching {
+            engine.loadModel(
+                manifest = manifest,
+                modelPath = resolveModelPath(manifest),
+                preferredDelegates = preferredDelegates,
+            )
+        }.onSuccess {
+            _uiState.update { state ->
+                state.copy(
+                    isLiveModelReady = engine.isModelLoaded,
+                    activeDelegate = engine.activeDelegate,
+                )
+            }
+        }
+    }
+
+    fun setScannerMode(mode: ScannerMode) {
+        if (mode == ScannerMode.LIVE && visionEngine == null) return
+        if (_uiState.value.mode == mode) return
+
+        if (mode == ScannerMode.LIVE) {
+            latestLiveFrame = null
+            _uiState.update { state ->
+                val emptyRouting = router.route(emptyList(), forceEscalate = state.forceEscalate)
+                state.copy(
+                    mode = ScannerMode.LIVE,
+                    isLiveModelReady = visionEngine?.isModelLoaded == true,
+                    activeDelegate = visionEngine?.activeDelegate ?: state.activeDelegate,
+                    detections = emptyList(),
+                    routingResult = emptyRouting,
+                )
+            }
+            latestActiveManifest?.let { manifest ->
+                viewModelScope.launch {
+                    loadEngineForManifest(manifest, _uiState.value.throttlePolicy.preferredDelegateFallback)
+                }
+            }
+        } else {
+            _uiState.update { state ->
+                val policy = thermalGovernor.policyFor(state.thermalState)
+                val delegate = policy.preferredDelegateFallback.first()
+                val detections = buildSimulatedDetections(state.activePack, state.scenario, frameTick)
+                state.copy(
+                    mode = ScannerMode.SIM,
+                    throttlePolicy = policy,
+                    activeDelegate = delegate,
+                    detections = detections,
+                    routingResult = router.route(detections, forceEscalate = state.forceEscalate),
+                    telemetry = buildSimulatedTelemetry(
+                        thermalState = state.thermalState,
+                        delegate = delegate,
+                        targetFps = policy.targetAnalyzerFps,
+                        tick = frameTick,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun onLiveFrameAnalyzed(
+        detections: List<DetectionBox>,
+        inferenceMs: Double,
+        activeDelegate: HardwareDelegate,
+        uprightRgbaBytes: ByteArray,
+        frameWidth: Int,
+        frameHeight: Int,
+    ) {
+        if (_uiState.value.mode != ScannerMode.LIVE) return
+        latestLiveFrame = CapturedLiveFrame(
+            bytes = uprightRgbaBytes,
+            width = frameWidth,
+            height = frameHeight,
+        )
+        _uiState.update { state ->
+            if (state.mode != ScannerMode.LIVE) return@update state
+            val routing = router.route(detections, forceEscalate = state.forceEscalate)
+            val engineFps = visionEngine?.rollingFps?.takeIf { it > 0f } ?: state.telemetry.fps
+            state.copy(
+                isLiveModelReady = true,
+                activeDelegate = activeDelegate,
+                detections = detections,
+                routingResult = routing,
+                telemetry = state.telemetry.copy(
+                    inferenceLatencyMs = inferenceMs,
+                    fps = engineFps,
+                    activeDelegate = activeDelegate,
+                    timestampEpochMs = clock.nowEpochMillis(),
+                ),
+            )
         }
     }
 
@@ -124,6 +300,7 @@ class ScannerViewModel(
 
     fun cycleThermalState() {
         _uiState.update { state ->
+            if (state.mode != ScannerMode.SIM) return@update state
             val states = ThermalState.entries
             val nextState = states[(states.indexOf(state.thermalState) + 1) % states.size]
             val policy = thermalGovernor.policyFor(nextState)
@@ -132,7 +309,7 @@ class ScannerViewModel(
                 thermalState = nextState,
                 throttlePolicy = policy,
                 activeDelegate = delegate,
-                telemetry = buildTelemetry(
+                telemetry = buildSimulatedTelemetry(
                     thermalState = nextState,
                     delegate = delegate,
                     targetFps = policy.targetAnalyzerFps,
@@ -167,6 +344,8 @@ class ScannerViewModel(
         val idempotencyKey = uuidGenerator.generate()
         val nextSequence = current.sequenceCounter + 1L
         val nowMs = clock.nowEpochMillis()
+        val liveFrameSnapshot = latestLiveFrame
+        val modeSnapshot = current.mode
 
         val syncStatus = when (routing.decision) {
             RoutingDecision.CLOUD_ESCALATED -> SyncStatus.PENDING_ESCALATION
@@ -176,6 +355,12 @@ class ScannerViewModel(
             RoutingDecision.DISCARDED -> {
                 if (current.isOfflineMode) SyncStatus.PENDING_LOCAL else SyncStatus.SYNCED
             }
+        }
+
+        val initialExtension = if (modeSnapshot == ScannerMode.LIVE && liveFrameSnapshot != null) {
+            "webp"
+        } else {
+            "jpg"
         }
 
         val record = InspectionRecord(
@@ -189,7 +374,7 @@ class ScannerViewModel(
             topConfidence = routing.topConfidence,
             detections = current.detections,
             cropRegion = routing.targetCropRegion,
-            cropLocalPath = routing.targetCropRegion?.let { "crops/$idempotencyKey.jpg" },
+            cropLocalPath = routing.targetCropRegion?.let { "crops/$idempotencyKey.$initialExtension" },
             capturedAtEpochMs = nowMs,
             deviceSequenceNum = nextSequence,
             syncStatus = syncStatus,
@@ -199,16 +384,44 @@ class ScannerViewModel(
 
         viewModelScope.launch {
             val resolvedCropPath = if (routing.targetCropRegion != null && fileStorage != null) {
-                val roiBytes = buildSimulatedCropPayload(
-                    idempotencyKey = idempotencyKey,
-                    pack = current.activePack,
-                    confidence = routing.topConfidence,
-                    crop = routing.targetCropRegion,
-                )
-                fileStorage.saveCropBytes("$idempotencyKey.jpg", roiBytes)
+                if (modeSnapshot == ScannerMode.LIVE &&
+                    frameCropper != null &&
+                    liveFrameSnapshot != null
+                ) {
+                    val webpBytes = withContext(Dispatchers.Default) {
+                        frameCropper.cropAndCompressWebp(
+                            frameBytes = liveFrameSnapshot.bytes,
+                            width = liveFrameSnapshot.width,
+                            height = liveFrameSnapshot.height,
+                            cropRegion = routing.targetCropRegion,
+                            maxDimensionPx = 640,
+                            quality = 80,
+                        )
+                    }
+                    if (webpBytes.isNotEmpty()) {
+                        fileStorage.saveCropBytes("$idempotencyKey.webp", webpBytes)
+                    } else {
+                        val fallbackPayload = buildSimulatedCropPayload(
+                            idempotencyKey = idempotencyKey,
+                            pack = current.activePack,
+                            confidence = routing.topConfidence,
+                            crop = routing.targetCropRegion,
+                        )
+                        fileStorage.saveCropBytes("$idempotencyKey.jpg", fallbackPayload)
+                    }
+                } else {
+                    val roiBytes = buildSimulatedCropPayload(
+                        idempotencyKey = idempotencyKey,
+                        pack = current.activePack,
+                        confidence = routing.topConfidence,
+                        crop = routing.targetCropRegion,
+                    )
+                    fileStorage.saveCropBytes("$idempotencyKey.jpg", roiBytes)
+                }
             } else {
                 record.cropLocalPath
             }
+
             repository.saveInspection(record.copy(cropLocalPath = resolvedCropPath))
             if (!current.isOfflineMode && syncStatus != SyncStatus.SYNCED) {
                 syncScheduler?.enqueueImmediateSync()
@@ -218,12 +431,18 @@ class ScannerViewModel(
         val (title, subtitle) = when (routing.decision) {
             RoutingDecision.LOCAL_RESOLVED ->
                 "LOCAL_RESOLVED • ₹0 Cloud" to "Resolved on-device (${current.activeDelegate.name}) • Seq #$nextSequence"
-            RoutingDecision.CLOUD_ESCALATED ->
-                "QUEUED FOR CLOUD ESCALATION • ROI Cropped" to if (current.isOfflineMode) {
+            RoutingDecision.CLOUD_ESCALATED -> {
+                val formatLabel = if (modeSnapshot == ScannerMode.LIVE && liveFrameSnapshot != null) {
+                    "WebP ROI"
+                } else {
+                    "ROI"
+                }
+                "QUEUED FOR CLOUD ESCALATION • $formatLabel Cropped" to if (current.isOfflineMode) {
                     "Buffered offline in outbox • Seq #$nextSequence"
                 } else {
-                    "ROI crop queued for upload • Seq #$nextSequence"
+                    "$formatLabel crop queued for upload • Seq #$nextSequence"
                 }
+            }
             RoutingDecision.DISCARDED ->
                 "DISCARDED • Below Threshold" to "No cloud cost incurred • Seq #$nextSequence"
         }
@@ -251,12 +470,13 @@ class ScannerViewModel(
     private fun stepSimulatedFrame() {
         frameTick += 1
         _uiState.update { state ->
+            if (state.mode != ScannerMode.SIM) return@update state
             val detections = buildSimulatedDetections(state.activePack, state.scenario, frameTick)
             val routing = router.route(detections, forceEscalate = state.forceEscalate)
             state.copy(
                 detections = detections,
                 routingResult = routing,
-                telemetry = buildTelemetry(
+                telemetry = buildSimulatedTelemetry(
                     thermalState = state.thermalState,
                     delegate = state.activeDelegate,
                     targetFps = state.throttlePolicy.targetAnalyzerFps,
@@ -266,7 +486,7 @@ class ScannerViewModel(
         }
     }
 
-    private fun buildTelemetry(
+    private fun buildSimulatedTelemetry(
         thermalState: ThermalState,
         delegate: HardwareDelegate,
         targetFps: Int,
@@ -380,7 +600,7 @@ class ScannerViewModel(
         idempotencyKey: String,
         pack: DomainPack,
         confidence: Float,
-        crop: com.edgemesh.app.domain.model.NormalizedRect,
+        crop: NormalizedRect,
     ): ByteArray = (
         "EDGEMESH_ROI_CROP|key=$idempotencyKey|pack=${pack.name}|conf=$confidence|" +
             "rect=${crop.left},${crop.top},${crop.right},${crop.bottom}"

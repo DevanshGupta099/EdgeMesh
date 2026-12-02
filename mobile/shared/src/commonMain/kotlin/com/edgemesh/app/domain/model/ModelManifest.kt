@@ -12,4 +12,5 @@ data class ModelManifest(
     val sha256Hash: String,
     val downloadUrl: String,
     val canaryCohortPercent: Int,
+    val localFilePath: String? = null,
 )

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,12 +27,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.edgemesh.app.core.designsystem.EdgeMeshColors
 import com.edgemesh.app.core.designsystem.EdgeMeshMonoStyles
 import com.edgemesh.app.core.designsystem.EdgeMetricCard
 import com.edgemesh.app.core.designsystem.StatusBadge
 import com.edgemesh.app.core.designsystem.formatFileSizeMb
+import com.edgemesh.app.core.designsystem.formatFixed
+import com.edgemesh.app.core.platform.BenchmarkResult
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.ModelManifest
@@ -124,6 +130,54 @@ fun ModelsScreen(
             }
         }
 
+        SectionHeading("ON-DEVICE LITERT BENCHMARK")
+        Button(
+            onClick = viewModel::runOnDeviceBenchmark,
+            enabled = !state.isBenchmarkRunning,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = EdgeMeshColors.ElectricEmerald,
+                contentColor = Color(0xFF06130E),
+                disabledContainerColor = EdgeMeshColors.ElectricEmerald.copy(alpha = 0.35f),
+                disabledContentColor = Color(0xFF06130E),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
+        ) {
+            Text(
+                text = if (state.isBenchmarkRunning) {
+                    "RUNNING 20 ITERATIONS (5 WARMUP)..."
+                } else {
+                    "RUN ON-DEVICE BENCHMARK"
+                },
+                style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+
+        state.benchmarkError?.let { errorMsg ->
+            EdgeMetricCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = EdgeMeshColors.SignalCrimson,
+            ) {
+                Text(
+                    text = "BENCHMARK ERROR",
+                    style = EdgeMeshMonoStyles.HudReadout,
+                    color = EdgeMeshColors.SignalCrimson,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = errorMsg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EdgeMeshColors.TextPrimary,
+                )
+            }
+        }
+
+        state.liveBenchmarkResult?.let { result ->
+            LiveBenchmarkResultCard(result = result)
+        }
+
         SectionHeading("THERMAL GOVERNOR POLICY TABLE")
         EdgeMetricCard(modifier = Modifier.fillMaxWidth()) {
             state.thermalPolicies.forEachIndexed { index, row ->
@@ -206,6 +260,89 @@ fun ModelsScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun LiveBenchmarkResultCard(result: BenchmarkResult) {
+    val borderAccent = if (result.fallbackOccurred) {
+        EdgeMeshColors.PrecisionAmber.copy(alpha = 0.7f)
+    } else {
+        EdgeMeshColors.ElectricEmerald.copy(alpha = 0.8f)
+    }
+
+    EdgeMetricCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = borderAccent,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusBadge(
+                label = "RESOLVED: ${result.resolvedDelegate.name}",
+                color = EdgeMeshColors.ElectricEmerald,
+            )
+            if (result.fallbackOccurred) {
+                StatusBadge(
+                    label = "FALLBACK FROM ${result.requestedDelegate.name}",
+                    color = EdgeMeshColors.PrecisionAmber,
+                )
+            } else {
+                StatusBadge(
+                    label = "DIRECT MATCH",
+                    color = EdgeMeshColors.CoolCyan,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            BenchmarkMetricColumn(
+                label = "p50 LATENCY",
+                value = "${formatFixed(result.p50Ms, 1)} ms",
+            )
+            BenchmarkMetricColumn(
+                label = "p95 LATENCY",
+                value = "${formatFixed(result.p95Ms, 1)} ms",
+            )
+            BenchmarkMetricColumn(
+                label = "THROUGHPUT",
+                value = "${formatFixed(result.avgFps, 1)} FPS",
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "${result.iterations} measured • ${result.warmupIterations} warmup • ${formatFileSizeMb(result.modelSizeBytes)} INT8",
+            style = EdgeMeshMonoStyles.HashOrKey,
+            color = EdgeMeshColors.TextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun BenchmarkMetricColumn(
+    label: String,
+    value: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = EdgeMeshColors.TextMuted,
+        )
+        Text(
+            text = value,
+            style = EdgeMeshMonoStyles.LargeMetric,
+            color = EdgeMeshColors.TextPrimary,
+        )
     }
 }
 

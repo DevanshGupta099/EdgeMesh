@@ -302,6 +302,25 @@ private class InMemoryTestInspectionDao : InspectionDao {
         models.value = models.value.map { it.copy(isActive = it.domainPack == packName) }
     }
 
+    override suspend fun upgradeBundledModelMetadataIfMissing(
+        id: String,
+        fileSizeBytes: Long,
+        sha256Hash: String,
+        localFilePath: String,
+    ) {
+        models.value = models.value.map { model ->
+            if (model.id == id && model.localFilePath.isNullOrBlank()) {
+                model.copy(
+                    fileSizeBytes = fileSizeBytes,
+                    sha256Hash = sha256Hash,
+                    localFilePath = localFilePath,
+                )
+            } else {
+                model
+            }
+        }
+    }
+
     override suspend fun deleteAllOutboxItems() {
         outbox.value = emptyList()
     }

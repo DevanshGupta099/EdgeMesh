@@ -28,6 +28,7 @@ fun ModelManifestEntity.toDomain(): ModelManifest = ModelManifest(
     sha256Hash = sha256Hash,
     downloadUrl = downloadUrl,
     canaryCohortPercent = canaryCohortPercent,
+    localFilePath = localFilePath,
 )
 
 fun ModelManifest.toEntity(
@@ -43,5 +44,5 @@ fun ModelManifest.toEntity(
     downloadUrl = downloadUrl,
     canaryCohortPercent = canaryCohortPercent,
     isActive = isActive,
-    localFilePath = localFilePath,
+    localFilePath = localFilePath ?: this.localFilePath,
 )

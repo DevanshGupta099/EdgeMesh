@@ -44,12 +44,12 @@ class RoomInspectionRepository(
             domainPack = DomainPack.LOGISTICS.name,
             semver = "v1.0.0",
             quantizationType = "INT8",
-            fileSizeBytes = 14_820_352L,
-            sha256Hash = "a3f9c4e18b2d70549e3a6f1b0c4d8e2a91f7b6c5d4e3a2b1c0f9e8d7c6b5a493",
+            fileSizeBytes = 4_563_519L,
+            sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
             downloadUrl = "https://ota.edgemesh.io/models/logistics/v1.0.0/logistics-int8.tflite",
             canaryCohortPercent = 100,
             isActive = true,
-            localFilePath = null,
+            localFilePath = "asset://models/edgemesh_detector_int8.tflite",
         ),
         ModelManifestEntity(
             id = "safety-v1.0.0-int8",
@@ -83,6 +83,13 @@ class RoomInspectionRepository(
             if (!seeded) {
                 if (dao.countModels() == 0) {
                     dao.insertModelsIgnore(defaultModelManifests)
+                } else {
+                    dao.upgradeBundledModelMetadataIfMissing(
+                        id = "logistics-v1.0.0-int8",
+                        fileSizeBytes = 4_563_519L,
+                        sha256Hash = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
+                        localFilePath = "asset://models/edgemesh_detector_int8.tflite",
+                    )
                 }
                 seeded = true
             }

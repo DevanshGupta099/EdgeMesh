@@ -113,6 +113,20 @@ interface InspectionDao {
     @Query("UPDATE model_manifests SET isActive = CASE WHEN domainPack = :packName THEN 1 ELSE 0 END")
     suspend fun setActivePack(packName: String)
 
+    @Query(
+        "UPDATE model_manifests " +
+            "SET fileSizeBytes = :fileSizeBytes, " +
+            "sha256Hash = :sha256Hash, " +
+            "localFilePath = :localFilePath " +
+            "WHERE id = :id AND (localFilePath IS NULL OR localFilePath = '' OR sha256Hash != :sha256Hash)",
+    )
+    suspend fun upgradeBundledModelMetadataIfMissing(
+        id: String,
+        fileSizeBytes: Long,
+        sha256Hash: String,
+        localFilePath: String,
+    )
+
     @Query("DELETE FROM sync_outbox")
     suspend fun deleteAllOutboxItems()
 

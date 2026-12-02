@@ -48,6 +48,9 @@ fun App() {
         val fileStorage = remember { EdgeMeshServices.fileStorage }
         val outboxSyncEngine = remember { EdgeMeshServices.outboxSyncEngine }
         val syncScheduler = remember { EdgeMeshServices.syncScheduler }
+        val visionEngine = remember { EdgeMeshServices.visionEngine }
+        val frameCropper = remember { EdgeMeshServices.frameCropper }
+        val telemetryProvider = remember { EdgeMeshServices.telemetryProvider }
 
         LaunchedEffect(syncScheduler) {
             syncScheduler.schedulePeriodicSync(intervalMinutes = 15L)
@@ -58,6 +61,10 @@ fun App() {
                 repository = repository,
                 fileStorage = fileStorage,
                 syncScheduler = syncScheduler,
+                visionEngine = visionEngine,
+                frameCropper = frameCropper,
+                telemetryProvider = telemetryProvider,
+                resolveModelPath = EdgeMeshServices::resolveModelPath,
             )
         }
         val historyViewModel: HistoryViewModel = viewModel {
@@ -68,7 +75,11 @@ fun App() {
             )
         }
         val modelsViewModel: ModelsViewModel = viewModel {
-            ModelsViewModel(repository = repository)
+            ModelsViewModel(
+                repository = repository,
+                visionEngine = visionEngine,
+                resolveModelPath = EdgeMeshServices::resolveModelPath,
+            )
         }
 
         var selectedTabName by rememberSaveable { mutableStateOf(EdgeMeshTab.SCANNER.name) }
