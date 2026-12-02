@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package edgemesh.v1;
+
+option go_package = "github.com/DevanshGupta099/EdgeMesh/services/gateway-go/gen/edgemesh/v1;edgemeshv1";
+
+// ModelRegistryService manages quantized on-device model artifacts, SHA-256 integrity
+// metadata, deterministic canary OTA rollouts, and instant rollbacks.
+service ModelRegistryService {
+  // Called by mobile OTA manager to check whether this device belongs to an active
+  // canary/GA cohort for a newer quantized .tflite artifact.
+  rpc CheckModelUpdate(CheckModelUpdateRequest) returns (CheckModelUpdateResponse);
+
+  // Lists registered model versions for an organization (optionally filtered by domain pack).
+  rpc ListModelVersions(ListModelVersionsRequest) returns (ListModelVersionsResponse);
+
+  // Registers a newly quantized model version with its SHA-256 digest and artifact URL.
+  rpc PublishModelVersion(PublishModelVersionRequest) returns (PublishModelVersionResponse);
+
+  // Adjusts the deterministic canary rollout percentage (0..100) or triggers an instant rollback.
+  rpc UpdateRolloutPolicy(UpdateRolloutPolicyRequest) returns (UpdateRolloutPolicyResponse);
+}
+
+message CheckModelUpdateRequest {
+  string org_id = 1;
+  string device_id = 2;
+  string domain_pack = 3;
+  string current_semver = 4;
+  string active_delegate = 5;
+}
+
+// Wire-compatible with mobile WireModelManifest (fields 1..8).
+// Optional metadata fields 9..11 serve the Web OTA Console and are ignored by older mobile builds.
+message ModelManifest {
+  string id = 1;
+  string domain_pack = 2;
+  string semver = 3;
+  string quantization_type = 4;
+  int64 file_size_bytes = 5;
+  string sha256_hash = 6;
+  string download_url = 7;
+  int32 canary_cohort_percent = 8;
+  string status = 9;
+  optional float benchmark_map_score = 10;
+  int64 created_at_epoch_ms = 11;
+}
+
+message CheckModelUpdateResponse {
+  bool update_available = 1;
+  optional ModelManifest manifest = 2;
+}
+
+message ListModelVersionsRequest {
+  string org_id = 1;
+  optional string domain_pack = 2;
+}
+
+message ListModelVersionsResponse {
+  repeated ModelManifest models = 1;
+}
+
+message PublishModelVersionRequest {
+  string org_id = 1;
+  string id = 2;
+  string domain_pack = 3;
+  string semver = 4;
+  string quantization_type = 5;
+  int64 file_size_bytes = 6;
+  string sha256_hash = 7;
+  string download_url = 8;
+  int32 canary_cohort_percent = 9;
+  optional float benchmark_map_score = 10;
+}
+
+message PublishModelVersionResponse {
+  ModelManifest model = 1;
+}
+
+message UpdateRolloutPolicyRequest {
+  string org_id = 1;
+  string model_id = 2;
+  int32 canary_cohort_percent = 3;
+  bool rollback = 4;
+}
+
+message UpdateRolloutPolicyResponse {
+  ModelManifest model = 1;
+}

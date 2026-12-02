@@ -1,0 +1,25 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/DevanshGupta099/EdgeMesh/services/gateway-go/gen
+inputs:
+  - directory: .
+plugins:
+  # Go Protobuf message types -> services/gateway-go/gen
+  - remote: buf.build/protocolbuffers/go
+    out: ../services/gateway-go/gen
+    opt:
+      - paths=source_relative
+  # Go ConnectRPC handlers & clients -> services/gateway-go/gen
+  - remote: buf.build/connectrpc/go
+    out: ../services/gateway-go/gen
+    opt:
+      - paths=source_relative
+  # TypeScript Protobuf-ES v2 (messages + Connect-ES v2 service descriptors) -> web/src/gen
+  - remote: buf.build/bufbuild/es
+    out: ../web/src/gen
+    opt:
+      - target=ts
+      - import_extension=none

@@ -1,0 +1,179 @@
+syntax = "proto3";
+
+package edgemesh.v1;
+
+import "edgemesh/v1/sync.proto";
+
+option go_package = "github.com/DevanshGupta099/EdgeMesh/services/gateway-go/gen/edgemesh/v1;edgemeshv1";
+
+// ControlPlaneService powers shared JWT authentication, the Live Inspection Hub,
+// the Active Learning human-in-the-loop queue (with pgvector similarity search),
+// drift alerts, and fleet KPI summaries.
+service ControlPlaneService {
+  // Authenticates an operator or ML engineer and returns a signed JWT session.
+  rpc SignIn(SignInRequest) returns (SignInResponse);
+
+  // Registers a new user within an organization and returns a signed JWT session.
+  rpc SignUp(SignUpRequest) returns (SignUpResponse);
+
+  // Lists synced inspections for the authenticated organization with filtering and pagination.
+  rpc ListInspections(ListInspectionsRequest) returns (ListInspectionsResponse);
+
+  // Submits a human-verified or corrected bounding-box label for Active Learning export.
+  rpc SubmitHumanLabel(SubmitHumanLabelRequest) returns (SubmitHumanLabelResponse);
+
+  // Queries pgvector (HNSW cosine distance) for visually/semantically similar edge failures.
+  rpc FindSimilarFailures(FindSimilarFailuresRequest) returns (FindSimilarFailuresResponse);
+
+  // Lists active and historical confidence-drift alerts for the organization.
+  rpc ListDriftAlerts(ListDriftAlertsRequest) returns (ListDriftAlertsResponse);
+
+  // Returns high-level fleet KPIs (edge-resolved ratio, cloud savings, escalations, active devices).
+  rpc GetDashboardSummary(GetDashboardSummaryRequest) returns (GetDashboardSummaryResponse);
+}
+
+message UserProfile {
+  string id = 1;
+  string org_id = 2;
+  string email = 3;
+  string role = 4;
+}
+
+message SignInRequest {
+  string email = 1;
+  string password = 2;
+  optional string org_id = 3;
+}
+
+message SignInResponse {
+  string access_token = 1;
+  int64 expires_at_epoch_ms = 2;
+  UserProfile user = 3;
+}
+
+message SignUpRequest {
+  string email = 1;
+  string password = 2;
+  string org_id = 3;
+  string role = 4;
+}
+
+message SignUpResponse {
+  string access_token = 1;
+  int64 expires_at_epoch_ms = 2;
+  UserProfile user = 3;
+}
+
+message CloudEscalationDetail {
+  string provider = 1;
+  string verified_label = 2;
+  float severity_score = 3;
+  string root_cause_summary = 4;
+  int32 llm_latency_ms = 5;
+  string human_review_status = 6;
+  repeated DetectionBox corrected_boxes = 7;
+  optional string reviewed_by = 8;
+  int64 updated_at_epoch_ms = 9;
+}
+
+message InspectionSummary {
+  string id = 1;
+  string client_idempotency_key = 2;
+  string org_id = 3;
+  string device_id = 4;
+  string model_version = 5;
+  string domain_pack = 6;
+  string routing_decision = 7;
+  float top_confidence = 8;
+  repeated DetectionBox detections = 9;
+  optional string crop_object_key = 10;
+  optional string crop_signed_url = 11;
+  int64 captured_at_epoch_ms = 12;
+  int64 synced_at_epoch_ms = 13;
+  int64 device_sequence_num = 14;
+  bool clock_skew_flagged = 15;
+  optional CloudEscalationDetail escalation = 16;
+}
+
+message ListInspectionsRequest {
+  string org_id = 1;
+  optional string domain_pack = 2;
+  optional string routing_decision = 3;
+  optional string human_review_status = 4;
+  int32 page_size = 5;
+  optional string page_token = 6;
+}
+
+message ListInspectionsResponse {
+  repeated InspectionSummary inspections = 1;
+  optional string next_page_token = 2;
+  int64 total_count = 3;
+}
+
+message SubmitHumanLabelRequest {
+  string org_id = 1;
+  string inspection_id = 2;
+  string verified_label = 3;
+  string human_review_status = 4;
+  repeated DetectionBox corrected_boxes = 5;
+}
+
+message SubmitHumanLabelResponse {
+  string inspection_id = 1;
+  string human_review_status = 2;
+  int64 updated_at_epoch_ms = 3;
+}
+
+message FindSimilarFailuresRequest {
+  string org_id = 1;
+  string inspection_id = 2;
+  int32 limit = 3;
+}
+
+message SimilarFailureMatch {
+  InspectionSummary inspection = 1;
+  float cosine_similarity = 2;
+}
+
+message FindSimilarFailuresResponse {
+  repeated SimilarFailureMatch matches = 1;
+}
+
+message DriftAlert {
+  string id = 1;
+  string org_id = 2;
+  string domain_pack = 3;
+  string model_version = 4;
+  float psi_score = 5;
+  float baseline_confidence = 6;
+  float rolling_confidence = 7;
+  int32 sample_count = 8;
+  string status = 9;
+  int64 created_at_epoch_ms = 10;
+}
+
+message ListDriftAlertsRequest {
+  string org_id = 1;
+  optional string domain_pack = 2;
+  optional string status = 3;
+}
+
+message ListDriftAlertsResponse {
+  repeated DriftAlert alerts = 1;
+}
+
+message GetDashboardSummaryRequest {
+  string org_id = 1;
+  int32 window_hours = 2;
+}
+
+message GetDashboardSummaryResponse {
+  int64 total_inspections = 1;
+  int64 local_resolved_count = 2;
+  int64 cloud_escalated_count = 3;
+  float edge_resolved_percent = 4;
+  int64 pending_human_reviews = 5;
+  int32 active_device_count = 6;
+  int32 open_drift_alert_count = 7;
+  float p95_edge_latency_ms = 8;
+}

@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package edgemesh.v1;
+
+option go_package = "github.com/DevanshGupta099/EdgeMesh/services/gateway-go/gen/edgemesh/v1;edgemeshv1";
+
+// TelemetryService ingests edge hardware metrics (latency, FPS, RAM, thermal state, delegate)
+// and serves aggregated fleet benchmark rollups for the Web Control Plane.
+service TelemetryService {
+  // Ingests a batch of hardware telemetry samples emitted by a field edge device.
+  rpc IngestTelemetryBatch(IngestTelemetryBatchRequest) returns (IngestTelemetryBatchResponse);
+
+  // Computes p50/p95 inference latency, average FPS, heap usage, and thermal breakdown
+  // grouped by delegate and model version across the organization's device fleet.
+  rpc GetFleetBenchmarks(GetFleetBenchmarksRequest) returns (GetFleetBenchmarksResponse);
+}
+
+message TelemetrySample {
+  string thermal_state = 1;
+  string active_delegate = 2;
+  float rolling_fps = 3;
+  float inference_latency_ms = 4;
+  float heap_used_mb = 5;
+  int64 captured_at_epoch_ms = 6;
+}
+
+message IngestTelemetryBatchRequest {
+  string org_id = 1;
+  string device_id = 2;
+  repeated TelemetrySample samples = 3;
+}
+
+message IngestTelemetryBatchResponse {
+  int32 ingested_count = 1;
+}
+
+message GetFleetBenchmarksRequest {
+  string org_id = 1;
+  optional string domain_pack = 2;
+  optional string model_version = 3;
+  int32 window_hours = 4;
+}
+
+message DelegateBenchmarkRollup {
+  string active_delegate = 1;
+  string model_version = 2;
+  float p50_latency_ms = 3;
+  float p95_latency_ms = 4;
+  float avg_fps = 5;
+  float avg_heap_mb = 6;
+  int64 sample_count = 7;
+  int32 active_device_count = 8;
+}
+
+message ThermalStateCount {
+  string thermal_state = 1;
+  int64 sample_count = 2;
+}
+
+message GetFleetBenchmarksResponse {
+  repeated DelegateBenchmarkRollup rollups = 1;
+  repeated ThermalStateCount thermal_breakdown = 2;
+  int32 total_active_devices = 3;
+}

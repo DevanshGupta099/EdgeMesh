@@ -1,0 +1,50 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Go binaries, build artifacts & coverage
+services/gateway-go/bin/
+services/gateway-go/gateway
+services/gateway-go/gateway.exe
+*.out
+coverage.txt
+
+# Python virtualenvs, bytecode & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node.js & Next.js
+node_modules/
+web/.next/
+web/out/
+web/build/
+.vercel/
+npm-debug.log*
+pnpm-debug.log*
+
+# MLOps local runs & large weights (keep weights on Hugging Face Hub / MinIO)
+mlops/mlruns/
+mlops/artifacts/
+mlops/datasets/
+*.pt
+*.onnx
+
+# Local Docker volume exports & temp dumps
+infra/data/
+*.dump
+*.sql.bak
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

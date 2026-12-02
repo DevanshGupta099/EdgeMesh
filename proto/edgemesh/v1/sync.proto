@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package edgemesh.v1;
+
+option go_package = "github.com/DevanshGupta099/EdgeMesh/services/gateway-go/gen/edgemesh/v1;edgemeshv1";
+
+// SyncService handles offline-first mobile outbox reconciliation, direct-to-storage
+// presigned crop uploads, and real-time org-scoped event streaming to web dashboards.
+//
+// All snake_case field names serialize via ConnectRPC protojson to the exact camelCase
+// DTOs implemented in mobile/shared/.../data/remote/EdgeMeshWireDtos.kt.
+service SyncService {
+  // Issues short-lived (5 min) org-scoped presigned PUT URLs so ROI WebP crops upload
+  // directly from mobile devices to MinIO / Supabase Storage without buffering in Go RAM.
+  rpc RequestPresignedUploads(RequestPresignedUploadsRequest) returns (RequestPresignedUploadsResponse);
+
+  // Idempotently ingests a batch of offline-buffered or real-time mobile inspections.
+  // Deduplicated via client_idempotency_key (UUIDv7) in PostgreSQL and Nats-Msg-Id in JetStream.
+  rpc SyncInspectionBatch(SyncInspectionBatchRequest) returns (SyncInspectionBatchResponse);
+
+  // Server-streaming live feed of newly synced inspections, completed cloud VLM escalations,
+  // and drift alerts scoped to the authenticated organization.
+  rpc WatchOrgUpdates(WatchOrgUpdatesRequest) returns (stream WatchOrgUpdatesResponse);
+}
+
+message PresignedUploadDescriptor {
+  string client_idempotency_key = 1;
+  string content_type = 2;
+  int64 byte_size = 3;
+}
+
+message RequestPresignedUploadsRequest {
+  string org_id = 1;
+  string device_id = 2;
+  repeated PresignedUploadDescriptor uploads = 3;
+}
+
+message PresignedUploadTarget {
+  string client_idempotency_key = 1;
+  string upload_url = 2;
+  string object_key = 3;
+}
+
+message RequestPresignedUploadsResponse {
+  repeated PresignedUploadTarget urls = 1;
+}
+
+message DetectionBox {
+  float left = 1;
+  float top = 2;
+  float right = 3;
+  float bottom = 4;
+  int32 class_id = 5;
+  string label = 6;
+  float confidence = 7;
+}
+
+message InspectionItem {
+  string id = 1;
+  string client_idempotency_key = 2;
+  string org_id = 3;
+  string device_id = 4;
+  string model_version = 5;
+  string domain_pack = 6;
+  string routing_decision = 7;
+  float top_confidence = 8;
+  repeated DetectionBox detections = 9;
+  optional string crop_object_key = 10;
+  int64 captured_at_epoch_ms = 11;
+  int64 device_sequence_num = 12;
+}
+
+message SyncInspectionBatchRequest {
+  string org_id = 1;
+  string device_id = 2;
+  repeated InspectionItem inspections = 3;
+}
+
+message SyncAck {
+  string client_idempotency_key = 1;
+  bool accepted = 2;
+  optional string cloud_root_cause = 3;
+  optional float cloud_severity_score = 4;
+  optional string error_message = 5;
+}
+
+message SyncInspectionBatchResponse {
+  repeated SyncAck results = 1;
+}
+
+message WatchOrgUpdatesRequest {
+  string org_id = 1;
+  optional string cursor_event_id = 2;
+  optional int64 since_epoch_ms = 3;
+}
+
+message WatchOrgUpdatesResponse {
+  string event_id = 1;
+  string event_type = 2;
+  string org_id = 3;
+  string payload_json = 4;
+  int64 emitted_at_epoch_ms = 5;
+}

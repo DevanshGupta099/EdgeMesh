@@ -1,0 +1,140 @@
+name: edgemesh
+
+services:
+  # ==================== CORE LOCAL STACK ====================
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: edgemesh-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-edgemesh}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-edgemesh_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-edgemesh}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - edgemesh_pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-edgemesh} -d ${POSTGRES_DB:-edgemesh}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  nats:
+    image: nats:2.10-alpine
+    container_name: edgemesh-nats
+    restart: unless-stopped
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "${NATS_CLIENT_PORT:-4222}:4222"
+      - "${NATS_MONITOR_PORT:-8222}:8222"
+    volumes:
+      - edgemesh_natsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Drop-in open-source MinIO-compatible S3 server (Pigsty Silo fork; official minio/minio Hub images were removed)
+  minio:
+    image: pgsty/silo:latest
+    container_name: edgemesh-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-edgemesh}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-edgemesh_minio_pass}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - edgemesh_miniodata:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: edgemesh-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-edgemesh}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-edgemesh_minio_pass}
+      MINIO_CROPS_BUCKET: ${MINIO_CROPS_BUCKET:-edgemesh-crops}
+      MINIO_MODELS_BUCKET: ${MINIO_MODELS_BUCKET:-edgemesh-models}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$MINIO_CROPS_BUCKET"
+        mc mb --ignore-existing "local/$$MINIO_MODELS_BUCKET"
+        mc anonymous set none "local/$$MINIO_CROPS_BUCKET"
+        mc anonymous set download "local/$$MINIO_MODELS_BUCKET"
+        echo "MinIO buckets initialized: $$MINIO_CROPS_BUCKET (private), $$MINIO_MODELS_BUCKET (download)"
+
+  # ==================== OPTIONAL OBSERVABILITY PROFILE ====================
+  # Launch with: docker compose -f infra/docker-compose.yml --profile obs up -d
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: edgemesh-otel
+    profiles: ["obs"]
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8889:8889"
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: edgemesh-prometheus
+    profiles: ["obs"]
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - edgemesh_promdata:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: edgemesh-grafana
+    profiles: ["obs"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-edgemesh_grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - edgemesh_grafanadata:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  edgemesh_pgdata:
+  edgemesh_natsdata:
+  edgemesh_miniodata:
+  edgemesh_promdata:
+  edgemesh_grafanadata:
