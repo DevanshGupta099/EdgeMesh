@@ -8,17 +8,17 @@ inputs:
   - directory: .
 plugins:
   # Go Protobuf message types -> services/gateway-go/gen
-  - remote: buf.build/protocolbuffers/go
+  - remote: buf.build/protocolbuffers/go:v1.36.12
     out: ../services/gateway-go/gen
     opt:
       - paths=source_relative
-  # Go ConnectRPC handlers & clients -> services/gateway-go/gen
-  - remote: buf.build/connectrpc/go
+  # Go ConnectRPC v1 handlers & clients -> services/gateway-go/gen (pinned to match go.mod)
+  - remote: buf.build/connectrpc/go:v1.18.1
     out: ../services/gateway-go/gen
     opt:
       - paths=source_relative
   # TypeScript Protobuf-ES v2 (messages + Connect-ES v2 service descriptors) -> web/src/gen
-  - remote: buf.build/bufbuild/es
+  - remote: buf.build/bufbuild/es:v2.17.0
     out: ../web/src/gen
     opt:
       - target=ts

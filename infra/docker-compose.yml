@@ -83,6 +83,41 @@ services:
         mc anonymous set download "local/$$MINIO_MODELS_BUCKET"
         echo "MinIO buckets initialized: $$MINIO_CROPS_BUCKET (private), $$MINIO_MODELS_BUCKET (download)"
 
+  # ==================== OPTIONAL APPLICATION PROFILE ====================
+  # Launch Go Core Gateway in Docker (after generating proto stubs) with:
+  #   docker compose -f infra/docker-compose.yml --profile app up -d --build
+  gateway-go:
+    build:
+      context: ../services/gateway-go
+      dockerfile: Dockerfile
+    container_name: edgemesh-gateway
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      GATEWAY_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-edgemesh}:${POSTGRES_PASSWORD:-edgemesh_dev_pass}@postgres:5432/${POSTGRES_DB:-edgemesh}?sslmode=disable
+      NATS_URL: nats://nats:4222
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-http://10.0.2.2:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-edgemesh}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-edgemesh_minio_pass}
+      MINIO_CROPS_BUCKET: ${MINIO_CROPS_BUCKET:-edgemesh-crops}
+      MINIO_MODELS_BUCKET: ${MINIO_MODELS_BUCKET:-edgemesh-models}
+      MINIO_REGION: ${MINIO_REGION:-us-east-1}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-local-env-minimum-32-chars}
+      JWT_ISSUER: ${JWT_ISSUER:-edgemesh-local}
+      JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+
   # ==================== OPTIONAL OBSERVABILITY PROFILE ====================
   # Launch with: docker compose -f infra/docker-compose.yml --profile obs up -d
   otel-collector:

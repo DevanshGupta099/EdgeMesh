@@ -6,7 +6,7 @@ Legend: `[x]` Complete · `[~]` Partial / In Progress · `[ ]` Not Started
 
 ## Current Repository Reality Check
 
-As of this checkpoint, **Phase 1 (Android Mobile Core + Mobile CI)** is substantially built inside `/mobile` and hardened against bugs/hardcoded data, while **Phase 0 (`/proto` + `/infra`), Phase 2 (Go Gateway + NATS + Python AI Workers + Domain Models), Phase 3 (Next.js Web Control Plane), and Phase 4 (OTel + Grafana + k6 + Walkthrough)** remain to be built.
+As of this checkpoint, **Phase 0 / Milestone 8** (`/proto` + `/infra` + `/docs` + `.agents/`), **Phase 1** (`/mobile` Android KMP + LiteRT + Room + Mobile CI), and **Milestone 9 (`services/gateway-go` + `backend-ci.yml`)** are implemented, while **Milestone 10 (`services/ai-worker-py`)**, **Domain Models (`/mlops`)**, **Phase 3 (Next.js Web Control Plane)**, and **Phase 4 (OTel + Grafana + k6 + Walkthrough)** remain to be built.
 
 ---
 
@@ -17,8 +17,8 @@ As of this checkpoint, **Phase 1 (Android Mobile Core + Mobile CI)** is substant
 - [x] Created `/proto/edgemesh/v1/` (`sync.proto`, `models.proto`, `telemetry.proto`, `control_plane.proto`) strictly matching [CONTRACT.md](CONTRACT.md) and mobile wire DTOs
 - [x] Configured `proto/buf.yaml` (`STANDARD` lint + `FILE` breaking) and `proto/buf.gen.yaml` (`connect-go` + `bufbuild/es`)
 - [x] Created `/infra/docker-compose.yml` (`pgvector/pgvector:pg17`, `nats:2.10-alpine`, `pgsty/silo:latest`, `pgsty/mc:latest`, optional `obs` profile with OTel/Prometheus/Grafana), `.env.example`, root `.gitignore`, and SQL migrations (`001_init_schema.sql`, `002_seed_dev.sql`)
-- [ ] Verify Docker stack & install `go` + `buf` on primary dev machine (see [docs/SETUP.md](SETUP.md))
-- [ ] Add GitHub Actions `buf breaking` & `buf lint` CI gate alongside `mobile-ci.yml`
+- [x] Verify local Docker stack (`pgvector 0.8.7`, `pgcrypto 1.3`, 9 tables, seeded `model_versions`, NATS JetStream, Silo S3 buckets healthy)
+- [x] Add GitHub Actions `buf lint` + `buf breaking` + Go Gateway CI gate (`.github/workflows/backend-ci.yml`) alongside `mobile-ci.yml`
 
 ## Phase 1: EdgeMesh Mobile App (Android Studio — KMP + Compose Multiplatform)
 - [x] KMP + Compose Multiplatform project (`:androidApp`, `:shared`, `iosApp`) with Material 3 Monochrome Titanium UI
@@ -32,11 +32,11 @@ As of this checkpoint, **Phase 1 (Android Mobile Core + Mobile CI)** is substant
 - [ ] Replace local sandbox auth fallback with real OIDC/Supabase Auth token exchange once Phase 2 Identity Plane is live
 
 ## Phase 2: Polyglot Backend, Event Bus & AI Pipeline (Antigravity IDE)
-- [ ] `/services/gateway-go`: Go + `connect-go` Gateway implementing `SyncService`, `ModelRegistryService`, `InspectionService`, `TelemetryService`
-- [ ] OIDC/JWT + Multi-Tenant RBAC interceptor (Supabase Auth free tier or self-hosted Zitadel) enforcing JWT-only `org_id` scoping
-- [ ] Presigned WebP crop upload generator (Supabase Storage / MinIO, 5-min TTL, org-prefixed keys)
-- [ ] Deterministic Canary OTA cohort resolver (`MurmurHash(org + device + semver) % 100`)
-- [ ] `/services/ai-worker-py`: Python/FastAPI async workers:
+- [x] `/services/gateway-go`: Go 1.24 + `connect-go` Core Gateway implementing `SyncService`, `ModelRegistryService`, `TelemetryService`, and `ControlPlaneService` (+ `/healthz`, `/metrics`, `h2c`, multi-stage `Dockerfile`, Compose `--profile app`)
+- [x] JWT + Multi-Tenant RBAC interceptor (unary + server-streaming) enforcing JWT-only `org_id` scoping and rejecting `em-sandbox-*` tokens
+- [x] Presigned WebP crop upload generator (dual `minio-go/v7` offline SigV4 signer targeting `MINIO_PUBLIC_ENDPOINT`, 5-min TTL, org-prefixed keys)
+- [x] Deterministic Canary OTA cohort resolver (`MurmurHash3_32(org:device:semver) % 100`) + transactional rollout/rollback policy updates
+- [ ] `/services/ai-worker-py` *(Milestone 10)*: Python/FastAPI async workers:
   - [ ] Escalation Worker (NATS pull consumer + DLQ, Gemini Multimodal Free Tier + local Ollama fallback, strict Pydantic JSON output)
   - [ ] Embedding Worker (`pgvector` HNSW failure vectors)
   - [ ] Drift Detector Worker (rolling PSI / KS-test publishing `mlops.drift.alert`)

@@ -1,0 +1,55 @@
+name: EdgeMesh Backend & Contract CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'proto/**'
+      - 'services/gateway-go/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'proto/**'
+      - 'services/gateway-go/**'
+      - '.github/workflows/backend-ci.yml'
+
+jobs:
+  proto-and-go-gateway:
+    name: Buf Lint + Go Gateway Tests & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Buf CLI
+        uses: bufbuild/buf-action@v1
+        with:
+          input: proto
+          setup_only: true
+
+      - name: Run Buf Lint, Breaking Check & Generate Stubs
+        working-directory: proto
+        run: |
+          buf lint
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin main --depth=1 || true
+            buf breaking --against '../.git#branch=origin/main,subdir=proto'
+          fi
+          buf generate
+
+      - name: Set up Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: services/gateway-go/go.mod
+
+      - name: Go Mod Tidy, Unit Tests & Static Build
+        working-directory: services/gateway-go
+        run: |
+          go mod tidy
+          go test -v -race ./...
+          CGO_ENABLED=0 go build -o bin/gateway ./cmd/gateway

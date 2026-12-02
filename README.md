@@ -27,10 +27,10 @@ All engineering work across Android Studio (`/mobile`) and Antigravity IDE (`/pr
 | `AGENTS.md`, `/.agents` | Workspace rules & 5 slash-commandable Antigravity skills (`/edgemesh-*`) | **Active** |
 | `/docs` | Setup guide, architecture specs, wire contracts, standards, ADRs | **Active** |
 | `/mobile` | Kotlin Multiplatform + Compose Multiplatform + LiteRT 2.4.1 + Room KMP | **Phase 1 Built** (Android complete; iOS native bridges in Phase 2) |
-| `/.github/workflows` | CI/CD pipelines (`mobile-ci.yml` live; backend/web/buf pending) | **Mobile CI Live** |
+| `/.github/workflows` | CI/CD pipelines (`mobile-ci.yml` + `backend-ci.yml` live; web/python pending) | **Mobile & Backend CI Live** |
 | `/proto` | Single-source Protobuf contracts (`buf.yaml`, `buf.gen.yaml`, `edgemesh/v1/*.proto`) | **Milestone 8 Complete** |
 | `/infra` | Local Docker Compose (`pgvector`, NATS JetStream, `pgsty/silo` S3, optional OTel/Prometheus/Grafana) + SQL migrations | **Milestone 8 Complete** |
-| `/services/gateway-go` | High-concurrency Go + `connect-go` Ingestion & Canary OTA Gateway | **Pending (Milestone 9)** |
+| `/services/gateway-go` | High-concurrency Go 1.24 + `connect-go` Ingestion, Auth/RBAC & Canary OTA Gateway | **Milestone 9 Built** |
 | `/services/ai-worker-py` | Python/FastAPI Escalation (Gemini/Ollama), Embedding & Drift Workers | **Pending (Milestone 10)** |
 | `/web` | Next.js App Router Landing Page + Multi-Tenant Control Plane (`connect-web`) | **Pending (Phase 3)** |
 | `/mlops` | Ultralytics YOLO training, FP32→FP16→INT8 quantization & MLflow tracking | **Pending (Phase 2/4)** |

@@ -16,7 +16,8 @@ Because build artifacts, secrets, virtualenvs, and local databases are intention
 - **Protobuf Contracts:** `proto/buf.yaml`, `proto/buf.gen.yaml`, `proto/edgemesh/v1/*.proto`
 - **Local Infrastructure:** `infra/docker-compose.yml`, `infra/sql/001_init_schema.sql`, `infra/sql/002_seed_dev.sql`, `infra/observability/*`, `.env.example`
 - **Mobile Bundled ML Assets & Schemas:** `mobile/shared/src/androidMain/assets/models/edgemesh_detector_int8.tflite` (4.56 MB), `labels.txt`, and Room KMP schema JSONs under `mobile/shared/schemas/`
-- **CI Workflows:** `.github/workflows/mobile-ci.yml`
+- **CI Workflows:** `.github/workflows/mobile-ci.yml`, `.github/workflows/backend-ci.yml`
+- **Go Core Gateway:** `services/gateway-go/` (Go 1.24 + ConnectRPC + `Dockerfile` + generated stubs in `services/gateway-go/gen/`)
 
 ### Gitignored (Must Be Recreated Locally on Each Machine)
 
@@ -26,7 +27,7 @@ Because build artifacts, secrets, virtualenvs, and local databases are intention
 | `mobile/local.properties` | Auto-created when opening `mobile/` in Android Studio (or write `sdk.dir=<Android SDK path>`) | Android Gradle builds & APK assembly |
 | `mobile/.gradle/`, `mobile/**/build/` | Auto-populated on first Gradle sync / `gradlew` run | `/mobile` |
 | Docker volumes (`edgemesh_pgdata`, `edgemesh_natsdata`, `edgemesh_miniodata`, `edgemesh_promdata`, `edgemesh_grafanadata`) | Auto-created and seeded from `infra/sql/*.sql` + `minio-init` on first `docker compose up -d` | Local backend & storage |
-| `services/gateway-go/bin/`, compiled Go binaries | Built via `go build` (Milestone 9+) | Go Gateway |
+| `services/gateway-go/bin/`, compiled Go binaries | Built via `go build` or Docker (`--profile app`) | Go Gateway |
 | `services/ai-worker-py/.venv/` | Created via `python -m venv .venv` + `pip install` (Milestone 10+) | Python AI & Drift Workers |
 | `web/node_modules/`, `web/.next/` | Created via `npm ci` + `npm run dev` / `build` (Phase 3+) | Next.js Web App |
 | `mlops/mlruns/`, `mlops/datasets/`, `*.pt`, `*.onnx` | Generated during training/quantization; final `.tflite` weights live on Hugging Face Hub / MinIO | `/mlops` |
@@ -88,6 +89,8 @@ Open `.env` and review these key settings:
 - `JWT_SECRET`: Replace the placeholder with any random 32+ character string for local JWT signing.
 - `GEMINI_API_KEY`: Optional — paste a free key from Google AI Studio, or leave blank to use local Ollama (`OLLAMA_BASE_URL=http://localhost:11434`).
 - `MINIO_PUBLIC_ENDPOINT`: Keep `http://10.0.2.2:9000` when testing on the **Android Emulator**; change to `http://127.0.0.1:9000` when using a **physical Android phone via `adb reverse`**.
+- `MINIO_REGION`: Defaults to `us-east-1` so `gateway-go` can compute AWS SigV4 presigned URLs offline without reaching `MINIO_PUBLIC_ENDPOINT`.
+- `CORS_ALLOWED_ORIGINS`: Comma-separated web origins permitted for browser `connect-web` calls (defaults to `http://localhost:3000,http://127.0.0.1:3000`).
 - **Never commit `.env`.** Confirm `git status` does not list `.env`.
 
 ### Step 3: Start & Verify Local Docker Infrastructure
@@ -127,12 +130,17 @@ Run all three verification probes:
    **Expected:** `HTTP/1.1 200 OK` and both `edgemesh-crops/` (private) and `edgemesh-models/` (downloadable) listed.
 
 ### Step 4: Validate & Generate Protobuf Contracts
-Once `buf` is installed:
+With local `buf` installed:
 ```cmd
 cd proto
 buf lint
 buf generate
 cd ..
+```
+Or **without installing `buf` locally** (using Docker from the repo root):
+```cmd
+docker run --rm -v "%CD%:/work" -w /work/proto bufbuild/buf:latest lint
+docker run --rm -v "%CD%:/work" -w /work/proto bufbuild/buf:latest generate
 ```
 This validates `proto/edgemesh/v1/*.proto` against `STANDARD` lint rules and generates Go (`services/gateway-go/gen/`) and TypeScript (`web/src/gen/`) stubs using remote BSR plugins (no local `protoc` install required).
 
@@ -162,10 +170,21 @@ This validates `proto/edgemesh/v1/*.proto` against `STANDARD` lint rules and gen
      ```
      Then set the Gateway URL inside the app to `http://127.0.0.1:8080`.
 
-### Step 6: Phase 2 & Phase 3 Service Bootstrap (As Milestones Land)
-Once Milestones 9, 10, and Phase 3 are added to the repo:
-- **Go Gateway (`services/gateway-go`):** `cd services/gateway-go && go mod download && go run ./cmd/gateway`
-- **Python AI & Drift Workers (`services/ai-worker-py`):**
+### Step 6: Run Go Core Gateway & Upcoming Phase 2/3 Services
+- **Go Core Gateway (`services/gateway-go`, Milestone 9 — Ready Now):**
+  - **Option A — Run in Docker (no local Go install required):**
+    ```cmd
+    docker compose -f infra/docker-compose.yml --profile app up -d --build gateway-go
+    curl -s http://localhost:8080/healthz
+    ```
+  - **Option B — Run natively with Go 1.24+:**
+    ```cmd
+    cd services\gateway-go
+    go mod tidy
+    go test -v -race ./...
+    go run ./cmd/gateway
+    ```
+- **Python AI & Drift Workers (`services/ai-worker-py`, Milestone 10+):**
   ```cmd
   cd services\ai-worker-py
   python -m venv .venv
@@ -183,7 +202,7 @@ Once Milestones 9, 10, and Phase 3 are added to the repo:
 | PostgreSQL 17 + `pgvector` | `5432` | Core | Multi-tenant DB + `vector(384)` HNSW |
 | NATS JetStream | `4222` (client), `8222` (HTTP monitor) | Core | Durable event streams & dedup |
 | Silo (MinIO-compatible S3) | `9000` (S3 API), `9001` (Web Console) | Core | Presigned ROI crops & local OTA models |
-| Go Core Gateway | `8080` | Local app (M9+) | ConnectRPC API (`10.0.2.2:8080` on emulator) |
+| Go Core Gateway | `8080` | `app` (or local `go run`) | ConnectRPC API (`10.0.2.2:8080` on emulator) |
 | Next.js Web Control Plane | `3000` | Local app (P3+) | Landing page & MLOps dashboard |
 | OpenTelemetry Collector | `4317` (gRPC), `4318` (HTTP), `8889` (Prom) | `obs` | Distributed traces & metrics |
 | Prometheus | `9090` | `obs` | Metrics scraping & queries |
