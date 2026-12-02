@@ -4,6 +4,8 @@ import androidx.room.ConstructedBy
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
+import androidx.room.migration.Migration
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -14,7 +16,7 @@ import kotlinx.coroutines.IO
         SyncOutboxEntity::class,
         ModelManifestEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @ConstructedBy(EdgeMeshDatabaseConstructor::class)
@@ -27,9 +29,19 @@ expect object EdgeMeshDatabaseConstructor : RoomDatabaseConstructor<EdgeMeshData
     override fun initialize(): EdgeMeshDatabase
 }
 
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(connection: SQLiteConnection) {
+        sqliteExec(
+            connection = connection,
+            sql = "ALTER TABLE model_manifests ADD COLUMN previousLocalFilePath TEXT",
+        )
+    }
+}
+
 fun buildEdgeMeshDatabase(
     builder: RoomDatabase.Builder<EdgeMeshDatabase>,
 ): EdgeMeshDatabase = builder
+    .addMigrations(MIGRATION_1_2)
     .setDriver(BundledSQLiteDriver())
     .setQueryCoroutineContext(Dispatchers.IO)
     .build()

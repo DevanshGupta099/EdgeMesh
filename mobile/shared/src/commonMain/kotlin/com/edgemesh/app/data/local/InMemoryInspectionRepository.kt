@@ -188,8 +188,44 @@ class InMemoryInspectionRepository : InspectionRepository {
 
     override fun observeAllModels(): Flow<List<ModelManifest>> = _models.asStateFlow()
 
+    override suspend fun getModelForPack(pack: DomainPack): ModelManifest? =
+        _models.value.firstOrNull { it.domainPack == pack }
+
     override suspend fun setActivePack(pack: DomainPack) {
         _activePack.value = pack
+    }
+
+    override suspend fun applyOtaModelUpdate(
+        manifest: ModelManifest,
+        newLocalFilePath: String,
+        previousLocalFilePath: String?,
+    ) {
+        _models.update { current ->
+            val updated = manifest.copy(
+                localFilePath = newLocalFilePath,
+                previousLocalFilePath = previousLocalFilePath,
+            )
+            current.filterNot { it.domainPack == manifest.domainPack } + updated
+        }
+    }
+
+    override suspend fun rollbackModel(pack: DomainPack): ModelManifest? {
+        var rolledBack: ModelManifest? = null
+        _models.update { current ->
+            current.map { model ->
+                if (model.domainPack == pack && !model.previousLocalFilePath.isNullOrBlank()) {
+                    val restored = model.copy(
+                        localFilePath = model.previousLocalFilePath,
+                        previousLocalFilePath = null,
+                    )
+                    rolledBack = restored
+                    restored
+                } else {
+                    model
+                }
+            }
+        }
+        return rolledBack
     }
 
     override suspend fun clearAll() {

@@ -5,6 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.edgemesh.app.core.platform.BenchmarkResult
 import com.edgemesh.app.core.platform.VisionEngine
 import com.edgemesh.app.data.local.InspectionRepository
+import com.edgemesh.app.data.ota.OtaModelManager
+import com.edgemesh.app.data.ota.OtaStatusSnapshot
+import com.edgemesh.app.data.remote.GatewayConfig
+import com.edgemesh.app.data.remote.GatewayConfigStore
+import com.edgemesh.app.data.remote.TransportMode
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.ModelManifest
@@ -15,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -40,11 +46,16 @@ data class ModelsUiState(
     val isBenchmarkRunning: Boolean = false,
     val liveBenchmarkResult: BenchmarkResult? = null,
     val benchmarkError: String? = null,
+    val gatewayConfig: GatewayConfig = GatewayConfig(),
+    val otaStatus: OtaStatusSnapshot = OtaStatusSnapshot(),
+    val isOtaBusy: Boolean = false,
 )
 
 class ModelsViewModel(
     private val repository: InspectionRepository,
     private val visionEngine: VisionEngine? = null,
+    private val gatewayConfigStore: GatewayConfigStore? = null,
+    private val otaModelManager: OtaModelManager? = null,
     private val resolveModelPath: (ModelManifest) -> String = {
         it.localFilePath ?: "asset://models/edgemesh_detector_int8.tflite"
     },
@@ -55,6 +66,7 @@ class ModelsViewModel(
     private val isBenchmarkRunning = MutableStateFlow(false)
     private val liveBenchmarkResult = MutableStateFlow<BenchmarkResult?>(null)
     private val benchmarkError = MutableStateFlow<String?>(null)
+    private val isOtaBusy = MutableStateFlow(false)
 
     private val policyTable: List<ThermalPolicyRow> = ThermalState.entries.map { state ->
         ThermalPolicyRow(state = state, policy = thermalGovernor.policyFor(state))
@@ -92,12 +104,21 @@ class ModelsViewModel(
         Triple(running, result, error)
     }
 
+    private val gatewayAndOtaState = combine(
+        gatewayConfigStore?.config ?: flowOf(GatewayConfig()),
+        otaModelManager?.status ?: flowOf(OtaStatusSnapshot()),
+        isOtaBusy,
+    ) { config, ota, busy ->
+        Triple(config, ota, busy)
+    }
+
     val uiState: StateFlow<ModelsUiState> = combine(
         repository.observeAllModels(),
         repository.observeActiveModel(),
         preferredDelegate,
         benchmarkState,
-    ) { allModels, activeModel, delegate, bench ->
+        gatewayAndOtaState,
+    ) { allModels, activeModel, delegate, bench, otaTuple ->
         ModelsUiState(
             models = allModels,
             activeModel = activeModel,
@@ -107,6 +128,9 @@ class ModelsViewModel(
             isBenchmarkRunning = bench.first,
             liveBenchmarkResult = bench.second,
             benchmarkError = bench.third,
+            gatewayConfig = otaTuple.first,
+            otaStatus = otaTuple.second,
+            isOtaBusy = otaTuple.third,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -125,6 +149,42 @@ class ModelsViewModel(
 
     fun selectDelegate(delegate: HardwareDelegate) {
         preferredDelegate.value = delegate
+    }
+
+    fun setTransportMode(mode: TransportMode) {
+        gatewayConfigStore?.setMode(mode)
+    }
+
+    fun setGatewayUrl(url: String) {
+        gatewayConfigStore?.setBaseUrl(url)
+    }
+
+    fun checkOtaUpdate() {
+        val manager = otaModelManager ?: return
+        if (isOtaBusy.value) return
+        val pack = uiState.value.activeModel?.domainPack ?: DomainPack.LOGISTICS
+        isOtaBusy.value = true
+        viewModelScope.launch {
+            try {
+                manager.checkAndApplyUpdate(pack = pack)
+            } finally {
+                isOtaBusy.value = false
+            }
+        }
+    }
+
+    fun rollbackActiveModel() {
+        val manager = otaModelManager ?: return
+        if (isOtaBusy.value) return
+        val pack = uiState.value.activeModel?.domainPack ?: DomainPack.LOGISTICS
+        isOtaBusy.value = true
+        viewModelScope.launch {
+            try {
+                manager.rollbackActiveModel(pack = pack)
+            } finally {
+                isOtaBusy.value = false
+            }
+        }
     }
 
     fun runOnDeviceBenchmark() {

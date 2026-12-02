@@ -61,6 +61,11 @@ interface VisionEngine {
         )
     }
 
+    suspend fun validateModelCandidate(
+        manifest: ModelManifest,
+        candidatePath: String,
+    ): Boolean = true
+
     suspend fun runBenchmark(
         iterations: Int = 20,
         warmup: Int = 5,

@@ -13,4 +13,5 @@ data class ModelManifest(
     val downloadUrl: String,
     val canaryCohortPercent: Int,
     val localFilePath: String? = null,
+    val previousLocalFilePath: String? = null,
 )

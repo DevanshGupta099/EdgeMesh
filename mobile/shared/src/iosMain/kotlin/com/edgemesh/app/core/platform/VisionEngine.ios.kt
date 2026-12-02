@@ -20,6 +20,11 @@ class IosVisionEngine : VisionEngine {
         rotationDegrees: Int,
     ): List<DetectionBox> = emptyList()
 
+    override suspend fun validateModelCandidate(
+        manifest: ModelManifest,
+        candidatePath: String,
+    ): Boolean = true
+
     override suspend fun runBenchmark(
         iterations: Int,
         warmup: Int,

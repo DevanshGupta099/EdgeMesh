@@ -17,6 +17,7 @@ data class ModelManifestEntity(
     val canaryCohortPercent: Int,
     val isActive: Boolean,
     val localFilePath: String?,
+    val previousLocalFilePath: String? = null,
 )
 
 fun ModelManifestEntity.toDomain(): ModelManifest = ModelManifest(
@@ -29,11 +30,13 @@ fun ModelManifestEntity.toDomain(): ModelManifest = ModelManifest(
     downloadUrl = downloadUrl,
     canaryCohortPercent = canaryCohortPercent,
     localFilePath = localFilePath,
+    previousLocalFilePath = previousLocalFilePath,
 )
 
 fun ModelManifest.toEntity(
     isActive: Boolean,
     localFilePath: String? = null,
+    previousLocalFilePath: String? = null,
 ): ModelManifestEntity = ModelManifestEntity(
     id = id,
     domainPack = domainPack.name,
@@ -45,4 +48,5 @@ fun ModelManifest.toEntity(
     canaryCohortPercent = canaryCohortPercent,
     isActive = isActive,
     localFilePath = localFilePath ?: this.localFilePath,
+    previousLocalFilePath = previousLocalFilePath ?: this.previousLocalFilePath,
 )

@@ -51,6 +51,8 @@ fun App() {
         val visionEngine = remember { EdgeMeshServices.visionEngine }
         val frameCropper = remember { EdgeMeshServices.frameCropper }
         val telemetryProvider = remember { EdgeMeshServices.telemetryProvider }
+        val gatewayConfigStore = remember { EdgeMeshServices.gatewayConfigStore }
+        val otaModelManager = remember { EdgeMeshServices.otaModelManager }
 
         LaunchedEffect(syncScheduler) {
             syncScheduler.schedulePeriodicSync(intervalMinutes = 15L)
@@ -78,6 +80,8 @@ fun App() {
             ModelsViewModel(
                 repository = repository,
                 visionEngine = visionEngine,
+                gatewayConfigStore = gatewayConfigStore,
+                otaModelManager = otaModelManager,
                 resolveModelPath = EdgeMeshServices::resolveModelPath,
             )
         }

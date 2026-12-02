@@ -127,6 +127,29 @@ interface InspectionDao {
         localFilePath: String,
     )
 
+    @Query("SELECT * FROM model_manifests WHERE domainPack = :packName LIMIT 1")
+    suspend fun getModelByPack(packName: String): ModelManifestEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertModel(model: ModelManifestEntity)
+
+    @Query("DELETE FROM model_manifests WHERE domainPack = :packName AND id != :keepId")
+    suspend fun deleteOtherModelsForPack(packName: String, keepId: String)
+
+    @Transaction
+    suspend fun applyOtaModelUpdate(model: ModelManifestEntity) {
+        upsertModel(model)
+        deleteOtherModelsForPack(packName = model.domainPack, keepId = model.id)
+    }
+
+    @Query(
+        "UPDATE model_manifests " +
+            "SET localFilePath = previousLocalFilePath, " +
+            "previousLocalFilePath = NULL " +
+            "WHERE domainPack = :packName AND previousLocalFilePath IS NOT NULL",
+    )
+    suspend fun rollbackModelPath(packName: String): Int
+
     @Query("DELETE FROM sync_outbox")
     suspend fun deleteAllOutboxItems()
 

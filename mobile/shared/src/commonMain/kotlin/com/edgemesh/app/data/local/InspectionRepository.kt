@@ -24,7 +24,17 @@ interface InspectionRepository {
 
     fun observeAllModels(): Flow<List<ModelManifest>>
 
+    suspend fun getModelForPack(pack: DomainPack): ModelManifest?
+
     suspend fun setActivePack(pack: DomainPack)
+
+    suspend fun applyOtaModelUpdate(
+        manifest: ModelManifest,
+        newLocalFilePath: String,
+        previousLocalFilePath: String?,
+    )
+
+    suspend fun rollbackModel(pack: DomainPack): ModelManifest?
 
     suspend fun clearAll()
 }

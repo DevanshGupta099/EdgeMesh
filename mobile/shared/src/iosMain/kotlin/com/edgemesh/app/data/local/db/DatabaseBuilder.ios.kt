@@ -1,6 +1,8 @@
 package com.edgemesh.app.data.local.db
 
 import androidx.room.Room
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
@@ -20,4 +22,8 @@ actual fun createEdgeMeshDatabase(): EdgeMeshDatabase {
         name = dbFilePath,
     )
     return buildEdgeMeshDatabase(builder)
+}
+
+actual fun sqliteExec(connection: SQLiteConnection, sql: String) {
+    connection.execSQL(sql)
 }

@@ -321,6 +321,33 @@ private class InMemoryTestInspectionDao : InspectionDao {
         }
     }
 
+    override suspend fun getModelByPack(packName: String): ModelManifestEntity? =
+        models.value.firstOrNull { it.domainPack == packName }
+
+    override suspend fun upsertModel(model: ModelManifestEntity) {
+        models.value = models.value.filterNot { it.id == model.id } + model
+    }
+
+    override suspend fun deleteOtherModelsForPack(packName: String, keepId: String) {
+        models.value = models.value.filterNot { it.domainPack == packName && it.id != keepId }
+    }
+
+    override suspend fun rollbackModelPath(packName: String): Int {
+        var updated = 0
+        models.value = models.value.map { model ->
+            if (model.domainPack == packName && !model.previousLocalFilePath.isNullOrBlank()) {
+                updated += 1
+                model.copy(
+                    localFilePath = model.previousLocalFilePath,
+                    previousLocalFilePath = null,
+                )
+            } else {
+                model
+            }
+        }
+        return updated
+    }
+
     override suspend fun deleteAllOutboxItems() {
         outbox.value = emptyList()
     }

@@ -57,19 +57,67 @@ class IosLocalFileStorage : LocalFileStorage {
             )
             val safeName = fileName.substringAfterLast('/').ifBlank { "crop.jpg" }
             val targetPath = "$cropsDir/$safeName"
-            val nsData = if (bytes.isEmpty()) {
-                NSData()
-            } else {
-                bytes.usePinned { pinned ->
-                    NSData.create(
-                        bytes = pinned.addressOf(0),
-                        length = bytes.size.toULong(),
-                    )
-                }
-            }
-            nsData.writeToFile(targetPath, atomically = true)
+            writeBytesToPath(targetPath, bytes)
             targetPath
         }
+
+    override suspend fun saveTempModelBytes(fileName: String, bytes: ByteArray): String =
+        withContext(Dispatchers.IO) {
+            val tempDir = "$baseDirPath/models/tmp"
+            fileManager.createDirectoryAtPath(
+                path = tempDir,
+                withIntermediateDirectories = true,
+                attributes = null,
+                error = null,
+            )
+            val safeName = fileName.substringAfterLast('/').ifBlank { "model.tmp" }
+            val tempPath = "$tempDir/$safeName"
+            writeBytesToPath(tempPath, bytes)
+            tempPath
+        }
+
+    override suspend fun promoteTempModelAtomically(
+        tempPath: String,
+        finalFileName: String,
+    ): String = withContext(Dispatchers.IO) {
+        val resolvedTemp = resolvePath(tempPath)
+        require(fileManager.fileExistsAtPath(resolvedTemp)) {
+            "Temp model file missing for atomic promotion: $resolvedTemp"
+        }
+        val modelsDir = "$baseDirPath/models"
+        fileManager.createDirectoryAtPath(
+            path = modelsDir,
+            withIntermediateDirectories = true,
+            attributes = null,
+            error = null,
+        )
+        val safeName = finalFileName.substringAfterLast('/').ifBlank { "model.tflite" }
+        val targetPath = "$modelsDir/$safeName"
+        if (fileManager.fileExistsAtPath(targetPath)) {
+            fileManager.removeItemAtPath(targetPath, error = null)
+        }
+        val moved = fileManager.moveItemAtPath(
+            srcPath = resolvedTemp,
+            toPath = targetPath,
+            error = null,
+        )
+        check(moved) { "Failed to move staged OTA model from $resolvedTemp to $targetPath" }
+        targetPath
+    }
+
+    private fun writeBytesToPath(targetPath: String, bytes: ByteArray) {
+        val nsData = if (bytes.isEmpty()) {
+            NSData()
+        } else {
+            bytes.usePinned { pinned ->
+                NSData.create(
+                    bytes = pinned.addressOf(0),
+                    length = bytes.size.toULong(),
+                )
+            }
+        }
+        nsData.writeToFile(targetPath, atomically = true)
+    }
 
     override suspend fun readBytes(path: String): ByteArray? =
         withContext(Dispatchers.IO) {

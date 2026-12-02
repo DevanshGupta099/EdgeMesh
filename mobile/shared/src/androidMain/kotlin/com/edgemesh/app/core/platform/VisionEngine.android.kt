@@ -212,6 +212,35 @@ class AndroidLiteRtVisionEngine(
         }
     }
 
+    override suspend fun validateModelCandidate(
+        manifest: ModelManifest,
+        candidatePath: String,
+    ): Boolean = withContext(Dispatchers.Default) {
+        runCatching {
+            val (mappedBuffer, byteLength, _) = mapModelBuffer(candidatePath)
+            require(byteLength > 0L) { "Candidate model file is empty: $candidatePath" }
+            Interpreter(mappedBuffer, Interpreter.Options().setNumThreads(2)).use { probe ->
+                val inTensor = probe.getInputTensor(0)
+                val inShape = inTensor.shape()
+                require(inShape.size >= 3) { "Unexpected input shape: ${inShape.contentToString()}" }
+                val outCount = probe.outputTensorCount
+                require(outCount >= 4) { "Unexpected output tensor count: $outCount" }
+
+                val probeInput = ByteBuffer.allocateDirect(inTensor.numBytes()).order(ByteOrder.nativeOrder())
+                val outputs = HashMap<Int, Any>(outCount)
+                for (idx in 0 until outCount) {
+                    val outTensor = probe.getOutputTensor(idx)
+                    val outBuffer = ByteBuffer.allocateDirect(outTensor.numBytes()).order(ByteOrder.nativeOrder())
+                    outputs[idx] = outBuffer
+                }
+                probe.runForMultipleInputsOutputs(arrayOf(probeInput), outputs)
+            }
+            true
+        }.onFailure { err ->
+            Log.w(TAG, "OTA candidate dry-run smoke test failed for ${manifest.id}: ${err.message}")
+        }.getOrDefault(false)
+    }
+
     override suspend fun runBenchmark(
         iterations: Int,
         warmup: Int,

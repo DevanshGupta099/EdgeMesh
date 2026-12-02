@@ -163,9 +163,38 @@ class RoomInspectionRepository(
         )
     }
 
+    override suspend fun getModelForPack(pack: DomainPack): ModelManifest? {
+        ensureModelsSeeded()
+        return dao.getModelByPack(pack.name)?.toDomain()
+    }
+
     override suspend fun setActivePack(pack: DomainPack) {
         ensureModelsSeeded()
         dao.setActivePack(pack.name)
+    }
+
+    override suspend fun applyOtaModelUpdate(
+        manifest: ModelManifest,
+        newLocalFilePath: String,
+        previousLocalFilePath: String?,
+    ) {
+        ensureModelsSeeded()
+        val existing = dao.getModelByPack(manifest.domainPack.name)
+        val shouldBeActive = existing?.isActive ?: false
+        dao.applyOtaModelUpdate(
+            manifest.toEntity(
+                isActive = shouldBeActive,
+                localFilePath = newLocalFilePath,
+                previousLocalFilePath = previousLocalFilePath,
+            ),
+        )
+    }
+
+    override suspend fun rollbackModel(pack: DomainPack): ModelManifest? {
+        ensureModelsSeeded()
+        val updatedRows = dao.rollbackModelPath(pack.name)
+        if (updatedRows <= 0) return null
+        return dao.getModelByPack(pack.name)?.toDomain()
     }
 
     override suspend fun clearAll() {

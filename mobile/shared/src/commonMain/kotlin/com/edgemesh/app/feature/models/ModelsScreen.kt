@@ -20,6 +20,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,6 +40,10 @@ import com.edgemesh.app.core.designsystem.StatusBadge
 import com.edgemesh.app.core.designsystem.formatFileSizeMb
 import com.edgemesh.app.core.designsystem.formatFixed
 import com.edgemesh.app.core.platform.BenchmarkResult
+import com.edgemesh.app.data.ota.OtaState
+import com.edgemesh.app.data.ota.OtaStatusSnapshot
+import com.edgemesh.app.data.remote.GatewayConfig
+import com.edgemesh.app.data.remote.TransportMode
 import com.edgemesh.app.domain.model.DomainPack
 import com.edgemesh.app.domain.model.HardwareDelegate
 import com.edgemesh.app.domain.model.ModelManifest
@@ -70,6 +77,18 @@ fun ModelsScreen(
                 color = EdgeMeshColors.TextSecondary,
             )
         }
+
+        SectionHeading("CLOUD GATEWAY & OTA CONTROL")
+        GatewayAndOtaControlCard(
+            gatewayConfig = state.gatewayConfig,
+            otaStatus = state.otaStatus,
+            isOtaBusy = state.isOtaBusy,
+            canRollback = !state.activeModel?.previousLocalFilePath.isNullOrBlank(),
+            onSelectMode = viewModel::setTransportMode,
+            onGatewayUrlChange = viewModel::setGatewayUrl,
+            onCheckOta = viewModel::checkOtaUpdate,
+            onRollback = viewModel::rollbackActiveModel,
+        )
 
         SectionHeading("ACTIVE DOMAIN PACKS")
         state.models.forEach { manifest ->
@@ -260,6 +279,204 @@ fun ModelsScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun GatewayAndOtaControlCard(
+    gatewayConfig: GatewayConfig,
+    otaStatus: OtaStatusSnapshot,
+    isOtaBusy: Boolean,
+    canRollback: Boolean,
+    onSelectMode: (TransportMode) -> Unit,
+    onGatewayUrlChange: (String) -> Unit,
+    onCheckOta: () -> Unit,
+    onRollback: () -> Unit,
+) {
+    val otaBadgeColor = when (otaStatus.state) {
+        OtaState.ACTIVATED, OtaState.UP_TO_DATE -> EdgeMeshColors.ElectricEmerald
+        OtaState.CHECKING, OtaState.DOWNLOADING, OtaState.VERIFYING_SHA256, OtaState.DRY_RUN_SMOKE_TEST ->
+            EdgeMeshColors.CoolCyan
+        OtaState.ROLLED_BACK -> EdgeMeshColors.PrecisionAmber
+        OtaState.REJECTED_TAMPERED, OtaState.REJECTED_CORRUPT, OtaState.ERROR -> EdgeMeshColors.SignalCrimson
+        OtaState.IDLE -> EdgeMeshColors.TextMuted
+    }
+
+    EdgeMetricCard(
+        modifier = Modifier.fillMaxWidth(),
+        borderColor = otaBadgeColor.copy(alpha = 0.55f),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "TRANSPORT MODE",
+                style = MaterialTheme.typography.labelSmall,
+                color = EdgeMeshColors.TextSecondary,
+            )
+            StatusBadge(
+                label = if (gatewayConfig.mode == TransportMode.SANDBOX_LOOPBACK) {
+                    "SANDBOX LOOPBACK"
+                } else {
+                    "LIVE GATEWAY"
+                },
+                color = if (gatewayConfig.mode == TransportMode.SANDBOX_LOOPBACK) {
+                    EdgeMeshColors.CoolCyan
+                } else {
+                    EdgeMeshColors.ElectricEmerald
+                },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TransportModeButton(
+                label = "SANDBOX (Loopback)",
+                selected = gatewayConfig.mode == TransportMode.SANDBOX_LOOPBACK,
+                accentColor = EdgeMeshColors.CoolCyan,
+                onClick = { onSelectMode(TransportMode.SANDBOX_LOOPBACK) },
+                modifier = Modifier.weight(1f),
+            )
+            TransportModeButton(
+                label = "LIVE GATEWAY",
+                selected = gatewayConfig.mode == TransportMode.LIVE_GATEWAY,
+                accentColor = EdgeMeshColors.ElectricEmerald,
+                onClick = { onSelectMode(TransportMode.LIVE_GATEWAY) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (gatewayConfig.mode == TransportMode.LIVE_GATEWAY) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = gatewayConfig.baseUrl,
+                onValueChange = onGatewayUrlChange,
+                singleLine = true,
+                label = {
+                    Text(
+                        text = "ConnectRPC Gateway URL",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+                textStyle = EdgeMeshMonoStyles.HashOrKey.copy(color = EdgeMeshColors.TextPrimary),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EdgeMeshColors.ElectricEmerald,
+                    unfocusedBorderColor = EdgeMeshColors.HairlineBorder,
+                    focusedLabelColor = EdgeMeshColors.ElectricEmerald,
+                    unfocusedLabelColor = EdgeMeshColors.TextSecondary,
+                    cursorColor = EdgeMeshColors.ElectricEmerald,
+                    focusedContainerColor = EdgeMeshColors.ObsidianBg.copy(alpha = 0.6f),
+                    unfocusedContainerColor = EdgeMeshColors.ObsidianBg.copy(alpha = 0.6f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = EdgeMeshColors.HairlineBorder)
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "OTA STATUS",
+                style = MaterialTheme.typography.labelSmall,
+                color = EdgeMeshColors.TextSecondary,
+            )
+            StatusBadge(label = otaStatus.state.name, color = otaBadgeColor)
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = otaStatus.message,
+            style = MaterialTheme.typography.bodySmall,
+            color = EdgeMeshColors.TextPrimary,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onCheckOta,
+                enabled = !isOtaBusy,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EdgeMeshColors.CoolCyan,
+                    contentColor = Color(0xFF041418),
+                    disabledContainerColor = EdgeMeshColors.CoolCyan.copy(alpha = 0.35f),
+                    disabledContentColor = Color(0xFF041418),
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp),
+            ) {
+                Text(
+                    text = if (isOtaBusy) "VERIFYING OTA..." else "CHECK OTA UPDATE",
+                    style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+                )
+            }
+
+            if (canRollback) {
+                OutlinedButton(
+                    onClick = onRollback,
+                    enabled = !isOtaBusy,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = EdgeMeshColors.PrecisionAmber,
+                    ),
+                    modifier = Modifier.height(42.dp),
+                ) {
+                    Text(
+                        text = "ROLLBACK",
+                        style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransportModeButton(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (selected) accentColor.copy(alpha = 0.16f) else EdgeMeshColors.ObsidianBg.copy(alpha = 0.5f),
+            )
+            .border(
+                1.dp,
+                if (selected) accentColor.copy(alpha = 0.8f) else EdgeMeshColors.HairlineBorder,
+                RoundedCornerShape(8.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = EdgeMeshMonoStyles.HudReadout,
+            color = if (selected) accentColor else EdgeMeshColors.TextSecondary,
+        )
     }
 }
 

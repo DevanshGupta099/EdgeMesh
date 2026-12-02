@@ -12,12 +12,26 @@ import java.security.MessageDigest
 
 class AndroidLocalFileStorage(
     private val baseDir: File,
+    private val assetBytesReader: ((String) -> ByteArray?)? = null,
 ) : LocalFileStorage {
 
-    constructor(context: Context) : this(File(context.filesDir, "edgemesh"))
+    constructor(context: Context) : this(
+        baseDir = File(context.filesDir, "edgemesh"),
+        assetBytesReader = { assetName ->
+            runCatching {
+                context.assets.open(assetName).use { it.readBytes() }
+            }.getOrNull()
+        },
+    )
 
     private val cropsDir: File
         get() = File(baseDir, "crops")
+
+    private val modelsDir: File
+        get() = File(baseDir, "models")
+
+    private val tempModelsDir: File
+        get() = File(modelsDir, "tmp")
 
     override suspend fun saveCropBytes(fileName: String, bytes: ByteArray): String =
         withContext(Dispatchers.IO) {
@@ -31,22 +45,63 @@ class AndroidLocalFileStorage(
                 output.write(bytes)
                 output.fd.sync()
             }
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: Exception) {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
+            moveAtomically(tempFile, targetFile)
             targetFile.absolutePath
         }
+
+    override suspend fun saveTempModelBytes(fileName: String, bytes: ByteArray): String =
+        withContext(Dispatchers.IO) {
+            val safeName = File(fileName).name.ifBlank { "model_${System.currentTimeMillis()}.tmp" }
+            if (!tempModelsDir.exists()) {
+                tempModelsDir.mkdirs()
+            }
+            val tempFile = File(tempModelsDir, safeName)
+            FileOutputStream(tempFile).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            tempFile.absolutePath
+        }
+
+    override suspend fun promoteTempModelAtomically(
+        tempPath: String,
+        finalFileName: String,
+    ): String = withContext(Dispatchers.IO) {
+        val tempFile = resolvePath(tempPath)
+        require(tempFile.exists() && tempFile.isFile) {
+            "Temp model file missing for atomic promotion: ${tempFile.absolutePath}"
+        }
+        val safeName = File(finalFileName).name.ifBlank { "model_${System.currentTimeMillis()}.tflite" }
+        if (!modelsDir.exists()) {
+            modelsDir.mkdirs()
+        }
+        val targetFile = File(modelsDir, safeName)
+        moveAtomically(tempFile, targetFile)
+        targetFile.absolutePath
+    }
+
+    override suspend fun readAssetBytes(assetUri: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val normalized = assetUri.removePrefix("asset://").trimStart('/')
+            assetBytesReader?.invoke(normalized)
+        }
+
+    private fun moveAtomically(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: Exception) {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+    }
 
     override suspend fun readBytes(path: String): ByteArray? =
         withContext(Dispatchers.IO) {
