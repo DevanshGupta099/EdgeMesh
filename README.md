@@ -2,27 +2,34 @@
 
 **EdgeMesh** is a closed-loop hybrid visual intelligence platform built on a 100% open-source, ₹0 budget stack. It turns Android and iOS smartphones into managed edge compute nodes running sub-50ms quantized vision inference completely offline, escalating only ambiguous frames asynchronously to cloud multimodal AI, and closing the active-learning loop with canary Over-The-Air (OTA) model rollouts.
 
-## Canonical Documentation (`/docs`)
+## Quick Start on a New Machine
+
+Pulling EdgeMesh onto a new workstation? Follow **[docs/SETUP.md](docs/SETUP.md)** (or run `/edgemesh-bootstrap` in Antigravity) for the complete toolchain checklist, `.env` creation, Docker stack verification, gitignored artifact inventory, and Android Studio setup.
+
+## Canonical Documentation (`/docs` & `.agents/`)
 
 All engineering work across Android Studio (`/mobile`) and Antigravity IDE (`/proto`, `/services`, `/web`, `/mlops`, `/infra`) **must** follow these governing documents:
 
 | Document | Purpose |
 | :--- | :--- |
+| [docs/SETUP.md](docs/SETUP.md) | **Fresh-machine setup manual**, toolchain installs, gitignored artifact map, Docker probes & troubleshooting |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Canonical v1.0 System Architecture, Mermaid diagrams, SLAs, architecture corrections, and 10-point Resilience Matrix |
 | [docs/CONTRACT.md](docs/CONTRACT.md) | Locked ConnectRPC / Protobuf wire contract, PostgreSQL + `pgvector` schema, and NATS JetStream topology |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Phased execution tracker (Phase 0–4), current repo gap analysis, and specialization proof checklist |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Non-negotiable engineering guardrails, anti-hardcoding policy, and mobile audit/remediation ledger |
 | [docs/adr/](docs/adr/ADR-001-kmp-litert-hybrid-edge.md) | Architecture Decision Records (`ADR-001` through `ADR-004`) |
+| [AGENTS.md](AGENTS.md) & `.agents/` | Antigravity workspace rules (`.agents/rules/`) and slash-commandable workflow skills (`.agents/skills/`) |
 
 ## Monorepo Layout (Target vs. Current Status)
 
 | Path | Role | Current Status |
 | :--- | :--- | :--- |
-| `/docs` | Architecture specs, wire contracts, standards, ADRs | **Active** |
+| `AGENTS.md`, `/.agents` | Workspace rules & 5 slash-commandable Antigravity skills (`/edgemesh-*`) | **Active** |
+| `/docs` | Setup guide, architecture specs, wire contracts, standards, ADRs | **Active** |
 | `/mobile` | Kotlin Multiplatform + Compose Multiplatform + LiteRT 2.4.1 + Room KMP | **Phase 1 Built** (Android complete; iOS native bridges in Phase 2) |
 | `/.github/workflows` | CI/CD pipelines (`mobile-ci.yml` live; backend/web/buf pending) | **Mobile CI Live** |
 | `/proto` | Single-source Protobuf contracts (`buf.yaml`, `buf.gen.yaml`, `edgemesh/v1/*.proto`) | **Milestone 8 Complete** |
-| `/infra` | Local Docker Compose (`pgvector`, NATS JetStream, MinIO, optional OTel/Prometheus/Grafana) + SQL migrations | **Milestone 8 Complete** |
+| `/infra` | Local Docker Compose (`pgvector`, NATS JetStream, `pgsty/silo` S3, optional OTel/Prometheus/Grafana) + SQL migrations | **Milestone 8 Complete** |
 | `/services/gateway-go` | High-concurrency Go + `connect-go` Ingestion & Canary OTA Gateway | **Pending (Milestone 9)** |
 | `/services/ai-worker-py` | Python/FastAPI Escalation (Gemini/Ollama), Embedding & Drift Workers | **Pending (Milestone 10)** |
 | `/web` | Next.js App Router Landing Page + Multi-Tenant Control Plane (`connect-web`) | **Pending (Phase 3)** |

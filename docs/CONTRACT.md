@@ -129,6 +129,7 @@ Implemented in [EdgeMeshApiClient.kt](../mobile/shared/src/commonMain/kotlin/com
   }
   ```
 - **Canary Resolution Rule:** Gateway computes `MurmurHash3_32(org_id + ":" + device_id + ":" + candidate_semver) % 100`. Return `updateAvailable: true` iff bucket `< rollout_percentage` and `candidate_semver != currentSemver`.
+- **`protojson` `int64` Note:** Per Proto3 JSON specification, `int64` fields (such as `ModelManifest.file_size_bytes`) serialize as JSON strings in Go `protojson` while accepting both numbers and strings on unmarshal. Milestone 9 integration tests must verify exact mobile JSON deserialization compatibility.
 
 #### Web Control Plane RPCs (Phase 2/3)
 - `PublishModelVersion` (`ML_ENGINEER` / `ORG_ADMIN` RBAC required)
@@ -174,121 +175,24 @@ Implemented in [EdgeMeshApiClient.kt](../mobile/shared/src/commonMain/kotlin/com
 
 ## 2. Core PostgreSQL + `pgvector` Schema (Neon Free / Local Docker)
 
-Authoritative executable DDL lives in [infra/sql/001_init_schema.sql](../infra/sql/001_init_schema.sql) and local dev seed in [infra/sql/002_seed_dev.sql](../infra/sql/002_seed_dev.sql) (9 tables: `organizations`, `users`, `devices`, `model_versions`, `inspections`, `cloud_escalations`, `failure_embeddings` with HNSW `vector(384)` cosine index, `device_telemetry`, and `drift_alerts`).
+Authoritative executable DDL lives in **[infra/sql/001_init_schema.sql](../infra/sql/001_init_schema.sql)** and local dev seed in **[infra/sql/002_seed_dev.sql](../infra/sql/002_seed_dev.sql)**. Do not duplicate raw DDL here—always treat `infra/sql/` as the single source of truth.
 
 Every tenant-owned table carries `org_id` and **must** be filtered by the JWT-derived `org_id` inside the Go Gateway repository layer (never trusting client request payload `org_id`).
 
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
+| # | Table | Primary Key | Key Constraints / Indexes |
+| :--- | :--- | :--- | :--- |
+| 1 | `organizations` | `id` (`TEXT`) | `slug` `UNIQUE NOT NULL` |
+| 2 | `users` | `id` (`UUID`, `gen_random_uuid()`) | `email` `UNIQUE`, `password_hash` (bcrypt), `role` `CHECK ('INSPECTOR','ML_ENGINEER','ORG_ADMIN')` |
+| 3 | `devices` | `(org_id, device_id)` | `platform`, `active_delegate`, `installed_model_version`, `last_seen_at` |
+| 4 | `model_versions` | `id` (`TEXT`) | `UNIQUE (org_id, domain_pack, semver)`, `download_url`, `canary_cohort_percent` `0..100`, `status` (`STAGING`,`CANARY`,`ACTIVE`,`ROLLED_BACK`,`ARCHIVED`) |
+| 5 | `inspections` | `id` (`TEXT`) | `client_idempotency_key` `UNIQUE NOT NULL`, `detections_jsonb`, `crop_object_key`, `captured_at_client`, `synced_at_server`, `device_sequence_num`, `clock_skew_flagged` |
+| 6 | `cloud_escalations` | `inspection_id` (`TEXT`, FK → `inspections`) | `provider` (`GEMINI`,`OLLAMA`,`LOOPBACK`), `verified_label`, `severity_score` `0..1`, `root_cause_summary`, `human_review_status` (`PENDING`,`APPROVED`,`CORRECTED`), `corrected_boxes_jsonb` |
+| 7 | `failure_embeddings` | `inspection_id` (`TEXT`, FK → `inspections`) | `embedding vector(384)` with **HNSW cosine index** (`USING hnsw (embedding vector_cosine_ops)`) |
+| 8 | `device_telemetry` | `id` (`BIGSERIAL`) | `thermal_state`, `active_delegate`, `rolling_fps`, `inference_latency_ms`, `heap_used_mb`, `captured_at_client`, `ingested_at` |
+| 9 | `drift_alerts` | `id` (`UUID`, `gen_random_uuid()`) | `domain_pack`, `model_version`, `psi_score`, `baseline_confidence`, `rolling_confidence`, `sample_count`, `status` (`OPEN`,`ACKNOWLEDGED`,`RESOLVED`) |
 
-CREATE TYPE user_role AS ENUM ('INSPECTOR', 'ML_ENGINEER', 'ORG_ADMIN');
-CREATE TYPE domain_pack AS ENUM ('LOGISTICS', 'SAFETY', 'FACILITY');
-CREATE TYPE routing_decision AS ENUM ('LOCAL_RESOLVED', 'CLOUD_ESCALATED');
-CREATE TYPE escalation_provider AS ENUM ('GEMINI', 'OLLAMA');
-CREATE TYPE human_review_status AS ENUM ('PENDING', 'APPROVED', 'CORRECTED');
-CREATE TYPE model_status AS ENUM ('STAGING', 'CANARY', 'ACTIVE', 'ROLLED_BACK', 'ARCHIVED');
-
-CREATE TABLE organizations (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE users (
-    id UUID PRIMARY KEY,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    email TEXT NOT NULL UNIQUE,
-    role user_role NOT NULL DEFAULT 'INSPECTOR',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE devices (
-    device_id TEXT NOT NULL,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    os TEXT NOT NULL,
-    soc_chipset TEXT,
-    active_delegate TEXT,
-    installed_model_version TEXT,
-    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (org_id, device_id)
-);
-
-CREATE TABLE model_versions (
-    id TEXT PRIMARY KEY,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    domain_pack domain_pack NOT NULL,
-    semver TEXT NOT NULL,
-    quantization_type TEXT NOT NULL DEFAULT 'INT8',
-    file_size_bytes BIGINT NOT NULL,
-    sha256_hash TEXT NOT NULL,
-    artifact_url TEXT NOT NULL,
-    rollout_percentage INT NOT NULL DEFAULT 0 CHECK (rollout_percentage BETWEEN 0 AND 100),
-    status model_status NOT NULL DEFAULT 'STAGING',
-    benchmark_map_score REAL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE (org_id, domain_pack, semver)
-);
-
-CREATE TABLE inspections (
-    id UUID PRIMARY KEY,
-    client_idempotency_key UUID NOT NULL UNIQUE,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    device_id TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    domain_pack domain_pack NOT NULL,
-    routing_decision routing_decision NOT NULL,
-    top_confidence REAL NOT NULL,
-    detections_jsonb JSONB NOT NULL DEFAULT '[]'::jsonb,
-    crop_storage_key TEXT,
-    device_sequence_num BIGINT NOT NULL,
-    captured_at_client TIMESTAMPTZ NOT NULL,
-    synced_at_server TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    clock_skew_flagged BOOLEAN NOT NULL DEFAULT FALSE
-);
-CREATE INDEX idx_inspections_org_synced ON inspections (org_id, synced_at_server DESC);
-CREATE INDEX idx_inspections_org_pack_ver ON inspections (org_id, domain_pack, model_version, synced_at_server DESC);
-
-CREATE TABLE cloud_escalations (
-    inspection_id UUID PRIMARY KEY REFERENCES inspections(id) ON DELETE CASCADE,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    provider escalation_provider NOT NULL,
-    verified_label TEXT NOT NULL,
-    severity_score REAL NOT NULL CHECK (severity_score BETWEEN 0.0 AND 1.0),
-    root_cause_summary TEXT NOT NULL,
-    llm_latency_ms INT NOT NULL,
-    human_review_status human_review_status NOT NULL DEFAULT 'PENDING',
-    corrected_boxes_jsonb JSONB,
-    reviewed_by UUID REFERENCES users(id),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- NOTE: Dimension 384 matches text embeddings (all-MiniLM-L6-v2 on root_cause + labels).
--- If switching Embedding Worker to image embeddings (OpenCLIP/SigLIP), migrate column to vector(512).
-CREATE TABLE failure_embeddings (
-    inspection_id UUID PRIMARY KEY REFERENCES inspections(id) ON DELETE CASCADE,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    embedding vector(384) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX idx_failure_embeddings_hnsw
-    ON failure_embeddings USING hnsw (embedding vector_cosine_ops);
-
-CREATE TABLE device_telemetry (
-    id BIGSERIAL PRIMARY KEY,
-    org_id TEXT NOT NULL REFERENCES organizations(id),
-    device_id TEXT NOT NULL,
-    model_version TEXT,
-    avg_latency_ms REAL NOT NULL,
-    p95_latency_ms REAL,
-    avg_fps REAL NOT NULL,
-    heap_used_mb REAL,
-    thermal_state TEXT NOT NULL,
-    delegate_used TEXT NOT NULL,
-    captured_at_client TIMESTAMPTZ NOT NULL,
-    ingested_at_server TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX idx_telemetry_org_time ON device_telemetry (org_id, ingested_at_server DESC);
-```
+**Extensions enabled:** `vector` (`pgvector`) and `pgcrypto`.  
+**Dev seed (`002_seed_dev.sql`):** Seeds `org-edgemesh-ind`, bcrypt-hashed dev admin (`admin@edgemesh.local`), and the 3 `v1.0.0` INT8 manifests matching mobile's bundled `logistics-v1.0.0-int8` (`file_size_bytes = 4563519`, `sha256_hash = 2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b`).
 
 ---
 

@@ -1,6 +1,6 @@
 # EdgeMesh — Engineering Standards & Mobile Hardening Ledger
 
-Every contributor and AI coding agent working in `/mobile`, `/proto`, `/services`, `/web`, `/mlops`, or `/infra` must obey the invariants below.
+Every contributor and AI coding agent working in `/mobile`, `/proto`, `/services`, `/web`, `/mlops`, or `/infra` must obey the invariants below. These rules are automatically enforced inside Antigravity via [AGENTS.md](../AGENTS.md), `.agents/rules/*.md`, and `.agents/skills/*/SKILL.md`. For fresh-machine setup, see [docs/SETUP.md](SETUP.md).
 
 ---
 

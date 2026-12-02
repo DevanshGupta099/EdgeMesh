@@ -44,13 +44,14 @@ Earlier project notes contained several stack discrepancies and edge-tier deploy
 | **Mobile Offline DB** | SQLDelight / Room | **Room KMP (`2.8.5`) + Bundled SQLite (`2.7.1`)** | Already implemented in `/mobile` with compile-time SQL verification and explicit versioned migrations (`MIGRATION_1_2`, `MIGRATION_2_3`). |
 | **Failure Clustering Embeddings** | Unspecified 384-dim vector | **Explicit choice: Multimodal/Image embedding (`512-dim` CLIP/SigLIP) OR Gemini root-cause text embedding (`384-dim` `all-MiniLM-L6-v2`)** | Do not conflate text and visual embeddings: `vector(384)` matches `all-MiniLM-L6-v2` (semantic clustering of cloud root-cause text); if clustering raw crops visually, standardize `failure_embeddings` on `vector(512)` with OpenCLIP/MobileCLIP. Lock this in Phase 2 before running DB migrations. |
 | **Free-Tier Cloud Worker Hosting** | Always-on Kafka/Python workers | **Local Docker Compose (full NATS + workers) + Cloud-free HTTP-wrapped async worker / webhook fallback on Render Free** | Render Free provides web services (750 hrs/mo, sleeps after 15 min idle), not standalone background workers. Expose a `/healthz` HTTP server alongside the Python NATS consumer and use cursor-based auto-reconnect (`last_event_id`) on `WatchOrgUpdates`. |
+| **Local S3 Object Storage** | `minio/minio` + `minio/mc` on Docker Hub | **`pgsty/silo:latest` + `pgsty/mc:latest` (local) / Supabase Storage (cloud)** | Official `minio/minio` and `minio/mc` Docker Hub repositories were removed (`pull access denied`). Pigsty Silo is a 100% drop-in open-source S3/MinIO server preserving `MINIO_ROOT_*` vars, `/minio/health/live`, and `mc` CLI compatibility. |
 | **iOS Native ML/Camera** | Assumed parity in Phase 1 | **Android LiteRT + CameraX live in Phase 1; iOS defaults cleanly to SIM mode until Phase 2 AVFoundation + CoreML/LiteRT cinterop** | Prevents broken blank screens on iOS while keeping GitHub Actions macOS framework builds green. |
 
 ---
 
 ## 3. Non-Functional Requirements (Engineering SLAs)
 
-- **Edge Inference Latency:** `≤ 50 ms` p95 per frame on mid-tier Android GPU/NPU (`≥ 20 FPS` live preview under `NOMINAL` thermals).
+- **Edge Inference Latency:** `≤ 50 ms` p95 per frame on mid-tier Android GPU/NPU (`≥ 20 FPS` live preview under `NOMINAL` thermals). *(Phase 1 emulator baseline measured: `11.9 ms` p50, `13.7 ms` p95, `83.2 fps`, `6.9 KB` WebP ROI crop.)*
 - **Offline Durability:** 100% of `LOCAL_RESOLVED` and `CLOUD_ESCALATED` inspections, WebP ROI crops, and telemetry survive app kills, reboots, and extended Airplane Mode without data loss or duplicate server rows on reconnect.
 - **Cloud Cost Reduction:** `≥ 70%` of routine inspections resolved locally without invoking cloud vision/LLM APIs.
 - **Gateway Ingestion SLA:** `≤ 120 ms` p95 acknowledgement latency on the Go Edge Gateway under concurrent `k6` load testing.

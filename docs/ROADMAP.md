@@ -11,11 +11,13 @@ As of this checkpoint, **Phase 1 (Android Mobile Core + Mobile CI)** is substant
 ---
 
 ## Phase 0 / Milestone 8: Architecture, Contract Lock & Local Infra (Antigravity IDE)
-- [x] Canonical `/docs` governance created (`ARCHITECTURE.md`, `CONTRACT.md`, `ROADMAP.md`, `ENGINEERING_STANDARDS.md`)
+- [x] Canonical `/docs` governance created (`SETUP.md`, `ARCHITECTURE.md`, `CONTRACT.md`, `ROADMAP.md`, `ENGINEERING_STANDARDS.md`)
+- [x] Antigravity workspace governance created (`AGENTS.md`, `.agents/rules/*.md`, and 5 slash-commandable skills under `.agents/skills/`)
 - [x] Architecture Decision Records (`ADR-001-kmp-litert-hybrid-edge.md`, `ADR-002-go-connectrpc-nats-pgvector.md`, `ADR-003`, `ADR-004`) authored
 - [x] Created `/proto/edgemesh/v1/` (`sync.proto`, `models.proto`, `telemetry.proto`, `control_plane.proto`) strictly matching [CONTRACT.md](CONTRACT.md) and mobile wire DTOs
 - [x] Configured `proto/buf.yaml` (`STANDARD` lint + `FILE` breaking) and `proto/buf.gen.yaml` (`connect-go` + `bufbuild/es`)
-- [x] Created `/infra/docker-compose.yml` (`pgvector/pgvector:pg17`, `nats:2.10-alpine`, `minio`, `minio-init`, optional `obs` profile with OTel/Prometheus/Grafana), `.env.example`, root `.gitignore`, and SQL migrations (`001_init_schema.sql`, `002_seed_dev.sql`)
+- [x] Created `/infra/docker-compose.yml` (`pgvector/pgvector:pg17`, `nats:2.10-alpine`, `pgsty/silo:latest`, `pgsty/mc:latest`, optional `obs` profile with OTel/Prometheus/Grafana), `.env.example`, root `.gitignore`, and SQL migrations (`001_init_schema.sql`, `002_seed_dev.sql`)
+- [ ] Verify Docker stack & install `go` + `buf` on primary dev machine (see [docs/SETUP.md](SETUP.md))
 - [ ] Add GitHub Actions `buf breaking` & `buf lint` CI gate alongside `mobile-ci.yml`
 
 ## Phase 1: EdgeMesh Mobile App (Android Studio — KMP + Compose Multiplatform)
