@@ -20,6 +20,7 @@ data class BenchmarkResult(
     val modelSizeBytes: Long,
     val iterations: Int,
     val warmupIterations: Int,
+    val sampleDurationsMs: List<Double> = emptyList(),
 )
 
 interface VisionEngine {

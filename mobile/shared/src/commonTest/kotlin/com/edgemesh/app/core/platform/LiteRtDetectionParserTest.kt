@@ -146,6 +146,7 @@ class LiteRtDetectionParserTest {
         assertTrue(stats.fallbackOccurred)
         assertEquals(20, stats.iterations)
         assertEquals(5, stats.warmupIterations)
+        assertEquals(durations, stats.sampleDurationsMs)
 
         val directStats = LiteRtDetectionParser.computeBenchmarkStats(
             durationsMs = listOf(10.0),

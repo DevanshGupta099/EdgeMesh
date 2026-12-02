@@ -12,10 +12,10 @@ import com.edgemesh.app.core.platform.initEdgeMeshAndroid
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         initEdgeMeshAndroid(applicationContext)
-        val obsidianScrim = 0xFF090B0F.toInt()
+        val studioScrim = 0xFF050506.toInt()
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(obsidianScrim),
-            navigationBarStyle = SystemBarStyle.dark(obsidianScrim),
+            statusBarStyle = SystemBarStyle.dark(studioScrim),
+            navigationBarStyle = SystemBarStyle.dark(studioScrim),
         )
         super.onCreate(savedInstanceState)
 

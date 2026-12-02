@@ -34,11 +34,11 @@ actual fun CameraPreviewSurface(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(EdgeMeshColors.ObsidianBg),
+            .background(EdgeMeshColors.PureCanvas),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "iOS AVCapture Preview Stub • Use SIM Mode",
+            text = "iOS AVCapture preview stub · Use Simulator mode",
             style = EdgeMeshMonoStyles.HudReadout,
             color = EdgeMeshColors.TextSecondary,
         )

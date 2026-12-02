@@ -102,6 +102,7 @@ object LiteRtDetectionParser {
             modelSizeBytes = modelSizeBytes,
             iterations = sorted.size,
             warmupIterations = warmupIterations,
+            sampleDurationsMs = durationsMs.toList(),
         )
     }
 

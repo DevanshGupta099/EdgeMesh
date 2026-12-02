@@ -42,7 +42,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,45 +115,45 @@ actual fun CameraPreviewSurface(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(EdgeMeshColors.ObsidianBg)
+                .background(EdgeMeshColors.PureCanvas)
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = EdgeMeshColors.GraphiteSurface,
-                border = BorderStroke(1.dp, EdgeMeshColors.HairlineBorder),
+                shape = RoundedCornerShape(16.dp),
+                color = EdgeMeshColors.CardSurface,
+                border = BorderStroke(0.75.dp, EdgeMeshColors.HairlineStroke),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 120.dp),
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "CAMERA PERMISSION REQUIRED",
-                        style = EdgeMeshMonoStyles.HudReadout,
-                        color = EdgeMeshColors.CoolCyan,
-                    )
-                    Text(
-                        text = "EdgeMesh needs camera access for live on-device LiteRT INT8 object detection and WebP ROI cropping.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Camera access required",
+                        style = MaterialTheme.typography.titleMedium,
                         color = EdgeMeshColors.TextPrimary,
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "EdgeMesh uses the camera for live on-device LiteRT INT8 object detection and WebP ROI cropping.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EdgeMeshColors.TextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = EdgeMeshColors.ElectricEmerald,
-                            contentColor = Color(0xFF06130E),
+                            containerColor = EdgeMeshColors.StudioWhite,
+                            contentColor = EdgeMeshColors.PureCanvas,
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "Grant Camera Access",
-                            style = EdgeMeshMonoStyles.HudReadout.copy(fontWeight = FontWeight.Bold),
+                            text = "Grant camera access",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         )
                     }
                 }

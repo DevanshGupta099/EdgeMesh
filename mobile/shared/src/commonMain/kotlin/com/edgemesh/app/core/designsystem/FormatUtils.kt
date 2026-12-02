@@ -37,3 +37,11 @@ fun formatUtcTimestamp(epochMs: Long): String {
     val seconds = (secondsOfDay % 60L).toString().padStart(2, '0')
     return "$hours:$minutes:$seconds UTC"
 }
+
+fun formatUtcHhMm(epochMs: Long): String {
+    val totalSeconds = epochMs / 1000L
+    val secondsOfDay = ((totalSeconds % 86_400L) + 86_400L) % 86_400L
+    val hours = (secondsOfDay / 3600L).toString().padStart(2, '0')
+    val minutes = ((secondsOfDay % 3600L) / 60L).toString().padStart(2, '0')
+    return "$hours:$minutes UTC"
+}
