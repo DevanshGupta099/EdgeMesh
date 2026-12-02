@@ -1,0 +1,20 @@
+package com.edgemesh.app.data.local
+
+import com.edgemesh.app.domain.model.DomainPack
+import com.edgemesh.app.domain.model.InspectionRecord
+import com.edgemesh.app.domain.model.ModelManifest
+import kotlinx.coroutines.flow.Flow
+
+interface InspectionRepository {
+    fun observeInspections(): Flow<List<InspectionRecord>>
+
+    suspend fun saveInspection(record: InspectionRecord)
+
+    fun observeActiveModel(): Flow<ModelManifest>
+
+    fun observeAllModels(): Flow<List<ModelManifest>>
+
+    suspend fun setActivePack(pack: DomainPack)
+
+    suspend fun clearAll()
+}
